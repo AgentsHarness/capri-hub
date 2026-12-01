@@ -156,3 +156,16 @@ Hub 支持在一台实例上接入多个互相隔离的用户：
 [Linux.do](https://linux.do)
 
 MIT
+
+## 跨平台开发（WSL / macOS / Windows）
+
+仓库统一使用 LF 换行，Windows 专用脚本（`.bat` / `.cmd` / `.ps1`）保留 CRLF，规则见 `.gitattributes`。
+
+在 WSL 中开发时建议：
+
+```bash
+git config core.autocrlf input
+git config core.filemode false
+```
+
+把仓库放在 WSL 的 Linux 文件系统（例如 `~/projects/capri-hub`），不要长期直接在 `/mnt/c` 或 `/mnt/d` 挂载盘里开发；挂载盘的文件权限和换行更容易产生 Git 噪音。修改换行策略时，单独执行 `git add --renormalize .` 并提交，不要混进功能改动。
