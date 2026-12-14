@@ -544,7 +544,7 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 	}
 	f.host1.respond("/api/git-info", map[string]any{"ok": true, "branch": "topic", "isWorktree": true, "mainRepo": "/private", "other": true})
 	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info"} {
-		res, data := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "other", "cwd": "/unshared"})
+		res, data := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "other", "cwd": "/unshared", "SessionID": "other", "CWD": "/bad"})
 		if res.StatusCode != 200 {
 			t.Fatalf("%s: %v", path, data)
 		}
@@ -559,7 +559,7 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 			continue
 		}
 		sent := data["echo"].(map[string]any)["body"].(map[string]any)
-		if sent["sessionId"] != id || path == "/api/session-stats" && sent["cwd"] != "/pi" {
+		if sent["SessionID"] != nil || sent["CWD"] != nil || sent["sessionId"] != id || path == "/api/session-stats" && sent["cwd"] != "/pi" {
 			t.Fatalf("%s crossed session scope: %v", path, sent)
 		}
 	}
@@ -623,6 +623,29 @@ func TestModelRelayPreservesCatalogAndSelection(t *testing.T) {
 		sent := data["echo"].(map[string]any)["body"].(map[string]any)
 		if sent["sessionId"] != "opaque" || sent["modelId"] != "a/b" || sent["runtimeId"] != "custom" {
 			t.Fatal(sent)
+		}
+	}
+}
+
+func TestMetricsCapabilitiesAndGuestLimits(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, path := range []string{"/api/status", "/api/runtimes"} {
+		f.host1.respond(path, map[string]any{"runtimes": []any{map[string]any{"id": "custom", "capabilityVersion": 4, "capabilities": map[string]bool{"billing": false, "sessionUsage": true}}}})
+		_, data := f.do(t, f.admin, http.MethodGet, path+"?host=h1", nil)
+		row := data["runtimes"].([]any)[0].(map[string]any)
+		caps := row["capabilities"].(map[string]any)
+		if row["capabilityVersion"] != 4.0 || caps["billing"] != false || caps["sessionUsage"] != true {
+			t.Fatal(row)
+		}
+	}
+	for _, path := range []string{"billing", "usage-report", "host/performance", "sessions"} {
+		method := http.MethodPost
+		if path == "host/performance" {
+			method = http.MethodGet
+		}
+		res, _ := f.do(t, f.guest.Token, method, "/api/"+path+"?host=h1", nil)
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatal(path, res.StatusCode)
 		}
 	}
 }

@@ -158,7 +158,8 @@ func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []b
 		obj = map[string]any{}
 	}
 	requested, _ := obj["sessionId"].(string)
-	if path == capri.GitInfoPath {
+	switch path {
+	case capri.GitInfoPath, capri.StatsPath, capri.InfoPath, capri.DetailsPath, capri.UsagePath:
 		// Build a fresh target. A case variant of cwd/sessionId could otherwise
 		// override the pinned value when decoded into a Go struct.
 		obj = map[string]any{"sessionId": requested}
