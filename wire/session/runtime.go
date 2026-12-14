@@ -15,7 +15,11 @@ const (
 	SessionStats         = "sessionStats"
 	SessionUsage         = "sessionUsage"
 	ContextUsageCap      = "contextUsage"
+	Compact              = "compact"
 )
+
+// Version 1 makes Compact authoritative on every runtime in the catalog.
+const CapabilityVersion = 1
 
 type ModelCatalog struct {
 	CurrentModelID  string         `json:"currentModelId"`

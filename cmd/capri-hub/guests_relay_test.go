@@ -217,10 +217,12 @@ func TestGuestRelayEnforcement(t *testing.T) {
 	}
 
 	// Non-whitelisted endpoint (a write) is rejected even on a good host.
-	res, _ = f.do(t, f.guest.Token, http.MethodPost, "/api/session-delete?host=h1",
-		map[string]any{"sessionId": "s1", "cwd": "/w1"})
-	if res.StatusCode != 403 {
-		t.Errorf("write path = %d, want 403", res.StatusCode)
+	for _, path := range []string{"/api/session-delete", "/api/compact", "/api/session/compact"} {
+		res, _ = f.do(t, f.guest.Token, http.MethodPost, path+"?host=h1",
+			map[string]any{"sessionId": "s1", "cwd": "/w1"})
+		if res.StatusCode != 403 {
+			t.Errorf("%s = %d, want 403", path, res.StatusCode)
+		}
 	}
 
 	// Whitelisted session passes through unchanged.

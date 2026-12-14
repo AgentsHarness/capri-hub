@@ -9,16 +9,18 @@ const (
 	UsagePath   = "/api/session/usage"
 	StatsPath   = "/api/session-stats"
 	ReportPath  = "/api/usage-report"
+	CompactPath = "/api/session/compact"
 )
 
 type ContentBlock map[string]any
 
 type RuntimeInfo struct {
-	ID              string          `json:"id"`
-	Name            string          `json:"name"`
-	Available       bool            `json:"available"`
-	Capabilities    map[string]bool `json:"capabilities"`
-	RunningSessions int             `json:"runningSessions"`
+	ID                string          `json:"id"`
+	Name              string          `json:"name"`
+	Available         bool            `json:"available"`
+	CapabilityVersion int             `json:"capabilityVersion,omitempty"`
+	Capabilities      map[string]bool `json:"capabilities"`
+	RunningSessions   int             `json:"runningSessions"`
 }
 
 type Info struct {

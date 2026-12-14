@@ -79,12 +79,13 @@ type Status struct {
 // Idle) is derived from Busy + AwaitingInput, which the host tracks from
 // in-flight turns and pending client requests.
 type SessionState struct {
-	RuntimeID string `json:"runtimeId,omitempty"`
-	SessionID string `json:"sessionId"`
-	Cwd       string `json:"cwd,omitempty"`
-	Title     string `json:"title,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
-	Busy      bool   `json:"busy"`
+	RuntimeID  string `json:"runtimeId,omitempty"`
+	SessionID  string `json:"sessionId"`
+	Cwd        string `json:"cwd,omitempty"`
+	Title      string `json:"title,omitempty"`
+	UpdatedAt  string `json:"updatedAt,omitempty"`
+	Busy       bool   `json:"busy"`
+	Compacting bool   `json:"compacting,omitempty"` // Manual operation, independent of prompt turns.
 	// AwaitingInput: a permission / x.ai question is pending for this session.
 	AwaitingInput   bool          `json:"awaitingInput"`
 	LastActiveAt    int64         `json:"lastActiveAt,omitempty"`
