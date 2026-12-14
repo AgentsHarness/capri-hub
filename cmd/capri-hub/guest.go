@@ -158,6 +158,11 @@ func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []b
 		obj = map[string]any{}
 	}
 	requested, _ := obj["sessionId"].(string)
+	if path == capri.GitInfoPath {
+		// Build a fresh target. A case variant of cwd/sessionId could otherwise
+		// override the pinned value when decoded into a Go struct.
+		obj = map[string]any{"sessionId": requested}
+	}
 	// 子代理子会话：保留子会话 id，但 cwd 仍夹到白名单（父会话那条），
 	// 别让访客自带的 cwd 参与 host 的路径拼接。host 找不到 (id, cwd) 时会
 	// 按 id 回落到扫描，子代理真实的 cwd 由它自己解析。
@@ -387,6 +392,19 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 		respBody := resp.Body
 		if ident.isGuest() && status >= 200 && status < 300 {
 			switch r.URL.Path {
+			case capri.GitInfoPath:
+				var info struct {
+					OK         bool   `json:"ok"`
+					SessionID  string `json:"sessionId"`
+					Branch     string `json:"branch"`
+					IsWorktree bool   `json:"isWorktree"`
+				}
+				if json.Unmarshal(respBody, &info) != nil {
+					writeJSON(w, 502, map[string]bool{"ok": false})
+					return
+				}
+				info.SessionID = relayedSessionID(body)
+				respBody, _ = json.Marshal(info)
 			case capri.StatusPath:
 				respBody = redactGuestStatus(ident, hostID, r.URL.Query().Get("session"), respBody)
 			case capri.UpdatesPath:

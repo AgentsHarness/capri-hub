@@ -541,18 +541,39 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.host1.respond("/api/git-info", map[string]any{"ok": true, "branch": "topic", "isWorktree": true, "mainRepo": "/private", "other": true})
 	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info"} {
 		res, data := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "other", "cwd": "/unshared"})
 		if res.StatusCode != 200 {
 			t.Fatalf("%s: %v", path, data)
 		}
+		if path == "/api/git-info" {
+			if len(data) != 4 || data["branch"] != "topic" || data["isWorktree"] != true || data["sessionId"] != id {
+				t.Fatal(data)
+			}
+			pinned, ok := enforceGuestRelay(f.h, identity{Role: "guest", Sessions: guest.Sessions}, "h1", path, []byte(`{"sessionId":"other","CWD":"/bad","SessionID":"other"}`))
+			if !ok || string(pinned) != `{"cwd":"/pi","sessionId":"`+id+`"}` {
+				t.Fatalf("guest target %s", pinned)
+			}
+			continue
+		}
 		sent := data["echo"].(map[string]any)["body"].(map[string]any)
-		if sent["sessionId"] != id || (path == "/api/session-stats" || path == "/api/git-info") && sent["cwd"] != "/pi" {
+		if sent["sessionId"] != id || path == "/api/session-stats" && sent["cwd"] != "/pi" {
 			t.Fatalf("%s crossed session scope: %v", path, sent)
 		}
 	}
 	res, _ := f.do(t, guest.Token, http.MethodPost, "/api/usage-report?host=h1", map[string]any{"sessionId": id})
 	if res.StatusCode != http.StatusForbidden {
 		t.Fatal("guest gained access to host report")
+	}
+}
+
+func TestGuestWorkspaceDenied(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, path := range []string{"local/dirs", "local/mkdir", "workspace/search", "workspace/content", "workspace/git/status", "workspace/git/stage", "workspace/git/worktree/create", "git/fetch", "git/log", "git/worktree/resume-session"} {
+		res, _ := f.do(t, f.guest.Token, http.MethodPost, "/api/"+path+"?host=h1", map[string]any{"cwd": "/w1", "sessionId": "s1"})
+		if res.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: %d", path, res.StatusCode)
+		}
 	}
 }
