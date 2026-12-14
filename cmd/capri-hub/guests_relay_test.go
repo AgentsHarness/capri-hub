@@ -579,6 +579,31 @@ func TestGuestWorkspaceDenied(t *testing.T) {
 	}
 }
 
+func TestCommandRelayAndGuestBoundary(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, path := range []string{"/api/status", "/api/runtimes"} {
+		f.host1.respond(path, map[string]any{"runtimes": []any{map[string]any{"id": "custom", "capabilityVersion": 3, "capabilities": map[string]bool{"commands": true, "grokExtensions": false}}}})
+		_, data := f.do(t, f.admin, http.MethodGet, path+"?host=h1", nil)
+		row := data["runtimes"].([]any)[0].(map[string]any)
+		caps := row["capabilities"].(map[string]any)
+		if row["capabilityVersion"] != 3.0 || caps["commands"] != true || caps["grokExtensions"] != false {
+			t.Fatal(row)
+		}
+	}
+	body := map[string]any{"sessionId": "s1", "runtimeId": "custom", "cwd": "/w1"}
+	f.host1.respond("/api/session/commands", map[string]any{"ok": true, "result": []any{map[string]any{"name": "inspect", "invocation": "/scope:inspect"}}})
+	res, data := f.do(t, f.admin, http.MethodPost, "/api/session/commands?host=h1", body)
+	if res.StatusCode != 200 || data["result"].([]any)[0].(map[string]any)["invocation"] != "/scope:inspect" {
+		t.Fatal(res.StatusCode, data)
+	}
+	for _, path := range []string{"session/commands", "commands-list", "skills/list", "skills/toggle", "hooks/action", "workflows/list", "prompt"} {
+		res, _ := f.do(t, f.guest.Token, http.MethodPost, "/api/"+path+"?host=h1", body)
+		if res.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: %d", path, res.StatusCode)
+		}
+	}
+}
+
 func TestModelRelayPreservesCatalogAndSelection(t *testing.T) {
 	f := newGuestFixture(t)
 	for _, path := range []string{"/api/status", "/api/runtimes"} {

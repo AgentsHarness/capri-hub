@@ -340,6 +340,9 @@ func (s *feSubscriber) watchesEvent(ev Event) bool {
 	if s.role != "guest" {
 		return true
 	}
+	if ev["type"] == "commands_update" {
+		return false
+	}
 	sid := eventSessionID(ev)
 	if sid == "" {
 		return false

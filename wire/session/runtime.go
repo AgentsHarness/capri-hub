@@ -18,12 +18,30 @@ const (
 	SessionUsage         = "sessionUsage"
 	ContextUsageCap      = "contextUsage"
 	Compact              = "compact"
+	Commands             = "commands"
+	GrokExtensions       = "grokExtensions"
 )
 
 // Version 1 makes Compact authoritative on every runtime in the catalog.
 // Version 2 adds authoritative modelCatalog, modelPreview, modelSwitch,
 // reasoningEffort and modelPreference. A session catalog can narrow them.
-const CapabilityVersion = 2
+// Version 3 makes commands and grokExtensions authoritative independently.
+const CapabilityVersion = 3
+
+// Command describes a single native slash token. Execution always uses the
+// session prompt channel. Provider paths, scripts and settings stay private.
+type Command struct {
+	Name          string   `json:"name"`
+	Description   string   `json:"description,omitempty"`
+	Source        string   `json:"source,omitempty"`
+	ID            string   `json:"id,omitempty"`
+	Aliases       []string `json:"aliases,omitempty"`
+	ArgHint       string   `json:"argHint,omitempty"`
+	Invocation    string   `json:"invocation,omitempty"`
+	QualifiedName string   `json:"qualifiedName,omitempty"`
+	Scope         string   `json:"scope,omitempty"`
+	Enabled       *bool    `json:"enabled,omitempty"`
+}
 
 type ModelCatalog struct {
 	SupportsImages  *bool          `json:"supportsImages,omitempty"`

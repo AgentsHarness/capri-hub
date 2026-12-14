@@ -364,6 +364,7 @@ func TestGuestBroadcastFilter(t *testing.T) {
 
 	h.Broadcast(Event{"type": "chunk", "text": "ok", "hostId": "h1", "sessionId": "s1"})
 	h.Broadcast(Event{"type": "chunk", "text": "other-session", "hostId": "h1", "sessionId": "s2"})
+	h.Broadcast(Event{"type": "commands_update", "hostId": "h1", "sessionId": "s1"})
 	h.Broadcast(Event{"type": "chunk", "text": "other-host", "hostId": "h3", "sessionId": "s1"})
 	h.Broadcast(Event{"type": "hosts_changed", "params": map[string]any{}})
 	h.Broadcast(Event{"type": "chunk", "text": "no-session", "hostId": "h1"})

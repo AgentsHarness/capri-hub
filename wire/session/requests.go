@@ -7,6 +7,7 @@ const (
 	StatusPath        = "/api/status"
 	RuntimesPath      = "/api/runtimes"
 	RuntimeModelsPath = "/api/runtime-models"
+	CommandsPath      = "/api/session/commands"
 	CreatePath        = "/api/session"
 	ListPath          = "/api/sessions"
 	LoadPath          = "/api/session-load"
@@ -28,6 +29,11 @@ const (
 type Target struct {
 	SessionID string `json:"sessionId"`
 	Cwd       string `json:"cwd,omitempty"`
+}
+
+type CommandsRequest struct {
+	Target
+	RuntimeID string `json:"runtimeId,omitempty"`
 }
 
 type LoadRequest struct {
