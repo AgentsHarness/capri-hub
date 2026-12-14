@@ -8,6 +8,7 @@ type Event map[string]any
 // SessionConfig for session/new.
 type SessionConfig struct {
 	RuntimeID             string           `json:"runtimeId,omitempty"`
+	RuntimeContextWindow  uint64           `json:"runtimeContextWindow,omitempty"`
 	RuntimeModel          string           `json:"runtimeModel,omitempty"`
 	RuntimeEffort         string           `json:"runtimeEffort,omitempty"`
 	Cwd                   string           `json:"cwd"`

@@ -217,7 +217,8 @@ func TestGuestRelayEnforcement(t *testing.T) {
 	}
 
 	// Non-whitelisted endpoint (a write) is rejected even on a good host.
-	for _, path := range []string{"/api/session-delete", "/api/compact", "/api/session/compact"} {
+	for _, path := range []string{"/api/session-delete", "/api/compact", "/api/session/compact",
+		"/api/runtime-models", "/api/set-model", "/api/session", "/api/set-default-model", "/api/custom-model", "/api/set-model-filters"} {
 		res, _ = f.do(t, f.guest.Token, http.MethodPost, path+"?host=h1",
 			map[string]any{"sessionId": "s1", "cwd": "/w1"})
 		if res.StatusCode != 403 {
@@ -574,6 +575,29 @@ func TestGuestWorkspaceDenied(t *testing.T) {
 		res, _ := f.do(t, f.guest.Token, http.MethodPost, "/api/"+path+"?host=h1", map[string]any{"cwd": "/w1", "sessionId": "s1"})
 		if res.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: %d", path, res.StatusCode)
+		}
+	}
+}
+
+func TestModelRelayPreservesCatalogAndSelection(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, path := range []string{"/api/status", "/api/runtimes"} {
+		f.host1.respond(path, map[string]any{"runtimes": []any{map[string]any{"id": "custom", "capabilityVersion": 2, "capabilities": map[string]bool{"modelPreview": false, "modelSwitch": true}}}})
+		res, data := f.do(t, f.admin, http.MethodGet, path+"?host=h1", nil)
+		if res.StatusCode != 200 {
+			t.Fatal(res.StatusCode, data)
+		}
+		row := data["runtimes"].([]any)[0].(map[string]any)
+		caps := row["capabilities"].(map[string]any)
+		if row["capabilityVersion"] != 2.0 || caps["modelPreview"] != false || caps["modelSwitch"] != true {
+			t.Fatal(row)
+		}
+	}
+	for _, path := range []string{"/api/set-model", "/api/runtime-models"} {
+		_, data := f.do(t, f.admin, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "opaque", "modelId": "a/b", "runtimeId": "custom"})
+		sent := data["echo"].(map[string]any)["body"].(map[string]any)
+		if sent["sessionId"] != "opaque" || sent["modelId"] != "a/b" || sent["runtimeId"] != "custom" {
+			t.Fatal(sent)
 		}
 	}
 }

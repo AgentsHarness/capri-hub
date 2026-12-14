@@ -83,6 +83,7 @@ type ClientResponse struct {
 }
 
 type SetModelRequest struct {
+	RuntimeID       string `json:"runtimeId,omitempty"`
 	ModelID         string `json:"modelId"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	ContextWindow   uint64 `json:"contextWindow,omitempty"`
