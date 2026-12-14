@@ -183,7 +183,7 @@ func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []b
 			}
 		}
 		obj = history
-	case capri.GitInfoPath, capri.StatsPath, capri.InfoPath, capri.DetailsPath, capri.UsagePath:
+	default:
 		// Build a fresh target. A case variant of cwd/sessionId could otherwise
 		// override the pinned value when decoded into a Go struct.
 		obj = map[string]any{"sessionId": requested}

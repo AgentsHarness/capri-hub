@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -543,8 +544,11 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.host1.respond("/api/git-info", map[string]any{"ok": true, "branch": "topic", "isWorktree": true, "mainRepo": "/private", "other": true})
-	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info"} {
-		res, data := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "other", "cwd": "/unshared", "SessionID": "other", "CWD": "/bad"})
+	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info", "/api/session-plan"} {
+		res, data := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{
+			"sessionId": "other", "SessionID": "other", "sessionid": "other",
+			"cwd": "/unshared", "CWD": "/bad", "cWd": "/bad", "extra": true,
+		})
 		if res.StatusCode != 200 {
 			t.Fatalf("%s: %v", path, data)
 		}
@@ -559,7 +563,11 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 			continue
 		}
 		sent := data["echo"].(map[string]any)["body"].(map[string]any)
-		if sent["SessionID"] != nil || sent["CWD"] != nil || sent["sessionId"] != id || path == "/api/session-stats" && sent["cwd"] != "/pi" {
+		want := map[string]any{"sessionId": id}
+		if path == "/api/session-stats" || path == "/api/session-plan" || path == "/api/session-info" {
+			want["cwd"] = "/pi"
+		}
+		if !maps.Equal(sent, want) {
 			t.Fatalf("%s crossed session scope: %v", path, sent)
 		}
 	}
