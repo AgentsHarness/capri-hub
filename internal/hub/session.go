@@ -46,7 +46,7 @@ var (
 
 	// SessionLiveness is the time scale advertised in hello_ack. The wire
 	// defaults are the production values; tests shrink it to exercise the
-	// idle / retransmit paths without waiting.
+	// idle / ack-stall paths without waiting.
 	SessionLiveness = wire.DefaultLiveness
 
 	// SessionLimits is what hello_ack advertises and what the hub itself
@@ -109,21 +109,22 @@ type session struct {
 	audienceMu      sync.Mutex
 	audiencePayload []byte
 
-	wake   chan struct{}
-	notify chan struct{}
-	stop   chan struct{}
+	stop chan struct{}
 	// stopReason is the reason requestStop was called with; 0 means the loop
 	// is still deciding for itself.
 	stopReason atomic.Uint32
 	stopOnce   sync.Once
 	finished   atomic.Bool
 
+	// Guarded by Hub.mu. Handshake state lives in the hub across links.
+	relayChanges map[string]wire.RelayAck
+
 	// Loop-owned link state: the last watermarks exchanged on THIS transport.
 	lastDownAck uint64
 	lastAckSent uint64
 
 	// Liveness probe state, loop-owned. A probe is outstanding from the moment
-	// it is posted to the writer until any frame (or its probeAck) arrives.
+	// it is posted to the writer until its matching probeAck arrives.
 	probeNonce    uint64
 	probePending  bool
 	probeDeadline time.Time
@@ -184,7 +185,6 @@ func (s *session) probe(ctx context.Context, timeout time.Duration) error {
 	if err != nil {
 		return errRelayProbe
 	}
-	f.RelayAcks = s.h.relayAcks(s.hostID)
 	if reason := s.postControl(f); reason != 0 {
 		return errSessionClosed
 	}
@@ -215,24 +215,6 @@ func (s *session) closeReason() wire.CloseReason {
 		return r
 	}
 	return wire.CloseNormal
-}
-
-func (s *session) signal() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
-}
-
-// notifyAckTable asks the session loop to push a heartbeat now. Relay aborts
-// live in the ack table, so failing a request must not wait for the next
-// periodic heartbeat: the host may otherwise execute a prompt the browser has
-// already been told failed.
-func (s *session) notifyAckTable() {
-	select {
-	case s.notify <- struct{}{}:
-	default:
-	}
 }
 
 // ServeHost runs one host transport to its end and closes it with the reason it
@@ -299,7 +281,7 @@ func (h *Hub) serveHost(expected string, t Transport) wire.CloseReason {
 		starter.StartRequestStreams()
 	}
 
-	s, old, ack, err := h.attach(hostID, hello.Epoch, hello.Resume.Up, hello.Resume.Down, deflate)
+	s, _, ack, err := h.attach(hostID, hello.Epoch, hello.Resume.Up, hello.Resume.Down, deflate)
 	if err != nil {
 		log.Printf("[capri-hub] host %s: attach: %v", hostID, err)
 		if errors.Is(err, ErrHostUnknown) {
@@ -309,11 +291,6 @@ func (h *Hub) serveHost(expected string, t Transport) wire.CloseReason {
 	}
 	s.transport = t
 	s.deflate = deflate
-	if old != nil {
-		// The new transport owns the down log now; the old loop exits on stop
-		// and its ServeHost closes the old transport.
-		old.requestStop(wire.CloseSuperseded)
-	}
 	ackPayload, err := wire.Encode(wire.NewHelloAck(ack))
 	if err != nil {
 		s.finish(wire.CloseProtocol)
@@ -348,27 +325,26 @@ func (s *session) run(reader <-chan readResult, helloAck []byte) wire.CloseReaso
 	}
 	keepalive := time.Duration(SessionLiveness.Keepalive) * time.Second
 	idle := time.Duration(SessionLiveness.Idle) * time.Second
-	rto := 2 * keepalive
+	ackTimeout := 2 * keepalive
 
 	s.lastDownAck = s.proto.downAcked()
 	s.lastAckSent = s.proto.upAcked()
 
 	w := newWriter(s, s.transport, s.deflate)
+	s.h.mu.Lock()
 	s.writer.Store(w)
+	if len(s.relayChanges) > 0 {
+		w.postHeartbeat()
+	}
+	s.h.mu.Unlock()
 	w.start()
 	// A snapshot posted between attach and this point had no writer to take
 	// it; hello_ack carried the initial one, so only a later change is here.
 	s.refreshAudience()
 
-	// A same-epoch resume must replay the entries this transport has not
-	// carried yet; they were appended before this link existed.
-	if reason := s.flushNew(); reason != 0 {
-		return reason
-	}
-
 	lastRecv := time.Now()
 	nextHB := lastRecv.Add(keepalive)
-	rtoAt := lastRecv.Add(rto)
+	var ackDeadline time.Time
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 
@@ -388,8 +364,13 @@ func (s *session) run(reader <-chan readResult, helloAck []byte) wire.CloseReaso
 		} else if d := lastRecv.Add(probeAfter); d.Before(next) {
 			next = d
 		}
-		if s.proto.hasUnacked() && rtoAt.Before(next) {
-			next = rtoAt
+		if w.written.Load() <= s.lastDownAck {
+			ackDeadline = time.Time{}
+		} else if ackDeadline.IsZero() {
+			ackDeadline = time.Now().Add(ackTimeout)
+		}
+		if !ackDeadline.IsZero() && ackDeadline.Before(next) {
+			next = ackDeadline
 		}
 		resetTimer(timer, time.Until(next))
 
@@ -413,32 +394,12 @@ func (s *session) run(reader <-chan readResult, helloAck []byte) wire.CloseReaso
 			if reason := s.handleFrame(r.data); reason != 0 {
 				return reason
 			}
-			// Ack progress resets the RTO. Without this a frame that was
-			// already in flight before the ack would still be retransmitted
-			// on the old schedule, wasting the peer's ack.
 			if s.lastDownAck > prevDownAck {
-				rtoAt = time.Now().Add(rto)
-			}
-			if reason := s.flushNew(); reason != 0 {
-				return reason
-			}
-
-		case <-s.wake:
-			if reason := s.flushNew(); reason != 0 {
-				return reason
-			}
-
-		case <-s.notify:
-			// Push a fresh ack table immediately (relay abort/done) instead
-			// of waiting for the next periodic heartbeat.
-			if reason := s.sendHeartbeat(); reason != 0 {
-				return reason
+				ackDeadline = time.Time{}
 			}
 
 		case <-w.progress:
-			// A completed write means bytes are moving again; restart the
-			// retransmit clock instead of replaying a frame that just left.
-			rtoAt = time.Now().Add(rto)
+			// Arm the deadline only once a whole request has been written.
 
 		case <-timer.C:
 			now := time.Now()
@@ -463,17 +424,10 @@ func (s *session) run(reader <-chan readResult, helloAck []byte) wire.CloseReaso
 				s.refreshAudience()
 				nextHB = now.Add(keepalive)
 			}
-			if s.proto.hasUnacked() && !now.Before(rtoAt) {
-				// The writer is already moving bytes; a replay would queue
-				// behind the frame it is trying to replace.
-				if w.Busy() {
-					rtoAt = now.Add(rto)
-				} else {
-					if reason := s.retransmit(); reason != 0 {
-						return reason
-					}
-					rtoAt = now.Add(rto)
-				}
+			// Both transports order requests on one reliable stream. If a
+			// complete write remains unacknowledged, resume on a fresh link.
+			if !ackDeadline.IsZero() && !now.Before(ackDeadline) {
+				return wire.CloseLiveness
 			}
 			frameClock := lastRecv
 			if a := s.transport.LastActivity(); a.After(frameClock) {
@@ -509,53 +463,15 @@ func (s *session) stopped() bool {
 	}
 }
 
-// flushNew hands the down log to the writer. It never writes: the writer
-// goroutine pulls the entries this transport has not carried yet.
-func (s *session) flushNew() wire.CloseReason {
-	if s.stopped() {
-		// A superseded link must not write frames the new link owns; entries
-		// appended after the handover belong to the replacement.
-		return s.closeReason()
-	}
-	if w := s.writer.Load(); w != nil {
-		w.kick()
-	}
-	return 0
-}
-
-// retransmit asks the writer to replay the oldest unacked batch. The writer
-// owns the socket, so this only signals it; the batch is bounded so a lost
-// frame never costs a replay of the whole in-flight log.
-func (s *session) retransmit() wire.CloseReason {
-	if s.stopped() {
-		return s.closeReason()
-	}
+// The writer builds the heartbeat when it drains the slot. Coalescing
+// successive notifications therefore preserves every pending relay ack.
+func (s *session) sendHeartbeat() wire.CloseReason {
 	w := s.writer.Load()
 	if w == nil {
 		return s.closeReason()
 	}
-	w.retransmit()
+	w.postHeartbeat()
 	return 0
-}
-
-// sendHeartbeat builds the periodic hb and posts it to the writer's
-// latest-wins control slot. While a probe is outstanding the hb carries the
-// same nonce again, so a heartbeat queued behind the probe cannot erase it.
-func (s *session) sendHeartbeat() wire.CloseReason {
-	var (
-		f   wire.Frame
-		err error
-	)
-	if s.probePending {
-		f, err = wire.NewHeartbeatProbe(s.proto.upAcked(), s.probeNonce, s.h.heartbeatStatus(s.hostID), false)
-	} else {
-		f, err = wire.NewHeartbeat(s.proto.upAcked(), s.h.heartbeatStatus(s.hostID))
-	}
-	if err != nil {
-		return wire.CloseProtocol
-	}
-	f.RelayAcks = s.h.relayAcks(s.hostID)
-	return s.postControl(f)
 }
 
 // sendProbe posts a fresh liveness probe and arms its deadline.
@@ -569,7 +485,6 @@ func (s *session) sendProbe(now time.Time) wire.CloseReason {
 	if err != nil {
 		return wire.CloseProtocol
 	}
-	f.RelayAcks = s.h.relayAcks(s.hostID)
 	if reason := s.postControl(f); reason != 0 {
 		return reason
 	}
@@ -584,13 +499,12 @@ func (s *session) sendProbeAck(nonce uint64) wire.CloseReason {
 	if err != nil {
 		return wire.CloseProtocol
 	}
-	f.RelayAcks = s.h.relayAcks(s.hostID)
 	return s.postControl(f)
 }
 
 func (s *session) postControl(f wire.Frame) wire.CloseReason {
 	payload, err := wire.Encode(f)
-	if err != nil {
+	if err != nil || len(payload) > wire.UnitSize {
 		return wire.CloseProtocol
 	}
 	w := s.writer.Load()

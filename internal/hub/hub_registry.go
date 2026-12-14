@@ -65,6 +65,10 @@ func (h *Hub) HostOwner(hostID string) (string, bool) {
 func (h *Hub) HostIDsForUser(ownerID string) []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.hostIDsForUserLocked(ownerID)
+}
+
+func (h *Hub) hostIDsForUserLocked(ownerID string) []string {
 	out := make([]string, 0)
 	for id, hs := range h.hosts {
 		if hostOwnerOrDefault(hs.ownerID) == ownerID {

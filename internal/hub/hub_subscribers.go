@@ -68,7 +68,7 @@ type feSubscriber struct {
 	guest        bool
 	guestTokenID string
 	// userHosts is the live host set for an ordinary user. It is stored
-	// behind an atomic pointer so SetSubscriberUserHosts can refresh it
+	// behind an atomic pointer so pairing can refresh it
 	// without mutating a map the fan-out path is reading.
 	userHosts       atomic.Pointer[map[string]bool]
 	allowedHosts    map[string]bool
@@ -500,23 +500,21 @@ func (h *Hub) TrySubscribeHost(max int, hostID string) (ch chan Event, unsubscri
 func (h *Hub) TrySubscribeHostInfo(max int, hostID string, info SubscriberInfo) (
 	ch chan Event, unsubscribe func(), ok bool,
 ) {
-	ch, unsub, _, ok := h.trySubscribe(max, hostID, nil, nil, nil, info)
+	ch, unsub, _, ok := h.trySubscribe(max, hostID, nil, nil, info)
 	return ch, unsub, ok
 }
 
-// TrySubscribeUserInfo is TrySubscribeHost for an ordinary user. allowedHosts
-// is a snapshot of the hosts owned by that user at registration; the fan-out
-// path uses it to reject events from any other host without taking h.mu.
-func (h *Hub) TrySubscribeUserInfo(max int, hostID string, user User, allowedHosts []string, info SubscriberInfo) (
+// TrySubscribeUserInfo registers a socket with the user's live ownership scope.
+func (h *Hub) TrySubscribeUserInfo(max int, hostID string, user User, info SubscriberInfo) (
 	ch chan Event, unsubscribe func(), kicked <-chan struct{}, ok bool,
 ) {
-	return h.TrySubscribeScopedInfo(max, hostID, user.ID, "user", allowedHosts, info)
+	return h.TrySubscribeScopedInfo(max, hostID, user.ID, "user", info)
 }
 
 // TrySubscribeScopedInfo registers a browser subscriber scoped to one
 // owner's hosts. Both the admin (scope "root", role "admin") and ordinary
 // users use this path; role only affects display/telemetry.
-func (h *Hub) TrySubscribeScopedInfo(max int, hostID, scopeID, role string, allowedHosts []string, info SubscriberInfo) (
+func (h *Hub) TrySubscribeScopedInfo(max int, hostID, scopeID, role string, info SubscriberInfo) (
 	ch chan Event, unsubscribe func(), kicked <-chan struct{}, ok bool,
 ) {
 	if role == "" {
@@ -524,7 +522,7 @@ func (h *Hub) TrySubscribeScopedInfo(max int, hostID, scopeID, role string, allo
 	}
 	info.Role = role
 	user := User{ID: scopeID}
-	ch, unsub, sock, ok := h.trySubscribe(max, hostID, nil, &user, allowedHosts, info)
+	ch, unsub, sock, ok := h.trySubscribe(max, hostID, nil, &user, info)
 	if !ok || sock == nil {
 		return ch, unsub, nil, ok
 	}
@@ -546,14 +544,14 @@ func (h *Hub) TrySubscribeGuest(max int, hostID string, guest GuestToken) (
 func (h *Hub) TrySubscribeGuestInfo(max int, hostID string, guest GuestToken, info SubscriberInfo) (
 	ch chan Event, unsubscribe func(), kicked <-chan struct{}, ok bool,
 ) {
-	ch, unsubscribe, sock, ok := h.trySubscribe(max, hostID, &guest, nil, nil, info)
+	ch, unsubscribe, sock, ok := h.trySubscribe(max, hostID, &guest, nil, info)
 	if !ok || sock == nil {
 		return ch, unsubscribe, nil, ok
 	}
 	return ch, unsubscribe, sock.kicked, true
 }
 
-func (h *Hub) trySubscribe(max int, hostID string, guest *GuestToken, user *User, allowedHosts []string, info SubscriberInfo) (
+func (h *Hub) trySubscribe(max int, hostID string, guest *GuestToken, user *User, info SubscriberInfo) (
 	ch chan Event, unsubscribe func(), sub *feSubscriber, ok bool,
 ) {
 	// 512 absorbs short FE write stalls; the subscriber's own pump (see
@@ -578,7 +576,6 @@ func (h *Hub) trySubscribe(max int, hostID string, guest *GuestToken, user *User
 			s.role = "user"
 		}
 		s.userID = user.ID
-		s.setUserHosts(allowedHosts)
 	} else if guest != nil {
 		s.role = "guest"
 		s.guest = true
@@ -596,6 +593,11 @@ func (h *Hub) trySubscribe(max int, hostID string, guest *GuestToken, user *User
 		h.mu.Unlock()
 		s.stop()
 		return nil, nil, nil, false
+	}
+	// Pairing and registration share h.mu. A subscriber cannot publish a stale
+	// snapshot after an owner has paired or removed a host.
+	if user != nil {
+		s.setUserHosts(h.hostIDsForUserLocked(user.ID))
 	}
 	h.subscribeLocked(s)
 	h.mu.Unlock()
@@ -621,22 +623,19 @@ func (h *Hub) trySubscribe(max int, hostID string, guest *GuestToken, user *User
 	}, s, true
 }
 
-// SetSubscriberUserHosts refreshes the host set an ordinary user subscriber
-// may receive. The FE calls this implicitly through a subscribe frame; the
-// snapshot keeps the fan-out path lock-free while still letting a user pair
-// its first host without reloading the page.
-func (h *Hub) SetSubscriberUserHosts(ch chan Event, hosts []string) bool {
-	cur := h.subs.Load()
-	if cur == nil {
-		return false
+// refreshOwnerLocked updates only sockets scoped to this account. Guests
+// retain their explicit grants. The new host reads this set on attachment.
+func (h *Hub) refreshOwnerLocked(owner string) {
+	subs := h.subs.Load()
+	if subs == nil {
+		return
 	}
-	for _, s := range *cur {
-		if s.ch == ch && s.role == "user" {
-			s.setUserHosts(hosts)
-			return true
+	hosts := h.hostIDsForUserLocked(owner)
+	for _, sub := range *subs {
+		if sub.userID == owner && sub.userHosts.Load() != nil {
+			sub.setUserHosts(hosts)
 		}
 	}
-	return false
 }
 
 // SetSubscriberHost retargets a live subscriber's host filter, identifying

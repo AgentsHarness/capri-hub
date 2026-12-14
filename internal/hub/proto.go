@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"sync"
@@ -51,14 +50,6 @@ func (p *sessionProto) downAcked() uint64 {
 	return p.down.Acked()
 }
 
-// accept hands one reliable uplink frame to the receiver and returns the
-// payload when it is the next expected seq.
-func (p *sessionProto) accept(seq uint64, payload []byte) ([]byte, uint64, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.up.Accept(seq, payload)
-}
-
 // ackDown applies the peer's watermark. It returns the watermark actually in
 // force: Sender.Ack clamps an ack above the last assigned seq, because a peer
 // cannot confirm a frame that was never sent. Reporting the clamped value
@@ -93,24 +84,13 @@ func (p *sessionProto) appendReliable(build func(seq, ack uint64) wire.Frame) (u
 	return seq, nil
 }
 
-// entriesAfter returns the unacked log entries above seq.
-func (p *sessionProto) entriesAfter(seq uint64) []wire.Entry {
+// Fetch only the next request at write time. A queued request may have
+// become SKIP while the previous one was draining.
+func (p *sessionProto) nextEntry(written uint64) (wire.Entry, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	var out []wire.Entry
-	for _, e := range p.down.Entries() {
-		if e.Seq > seq {
-			out = append(out, e)
-		}
-	}
-	return out
-}
-
-// entries returns the whole unacked log, in seq order.
-func (p *sessionProto) entries() []wire.Entry {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.down.Entries()
+	index := max(written, p.down.Acked()) - p.down.Acked()
+	return p.down.EntryAt(int(index))
 }
 
 func (p *sessionProto) downLen() int {
@@ -123,30 +103,6 @@ func (p *sessionProto) hasUnacked() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.down.Len() > 0
-}
-
-// oldestUnacked returns at most max entries of the unacked log above the acked
-// watermark, capped by bytes. An RTO replays this batch instead of the whole
-// log: one lost frame must not cost a full replay of everything in flight.
-func (p *sessionProto) oldestUnacked(max, maxBytes int) []wire.Entry {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	acked := p.down.Acked()
-	var (
-		out   []wire.Entry
-		bytes int
-	)
-	for _, e := range p.down.Entries() {
-		if e.Seq <= acked {
-			continue
-		}
-		if len(out) >= max || (len(out) > 0 && bytes+len(e.Payload) > maxBytes) {
-			break
-		}
-		out = append(out, e)
-		bytes += len(e.Payload)
-	}
-	return out
 }
 
 // relayProbe is one outstanding preflight probe. done closes exactly once;
@@ -185,15 +141,15 @@ func (g *relayProbe) wait(ctx context.Context, stop <-chan struct{}, timeout tim
 	}
 }
 
-// dispatch appends one relay request to the down log and wakes the loop.
+// dispatch appends one relay request to the down log and wakes the writer.
 //
 // The entry stays in the log until the host's cumulative ack covers it. There
 // is deliberately no per-request delivery deadline: a frame the host may have
 // executed must not be failed by the hub's own clock (see pendingGrace in
 // hub.go for how a detach is bounded).
-func (s *session) dispatch(reqID, method, path string, body []byte, opts DispatchOptions) error {
-	if s.finished.Load() {
-		return errSessionClosed
+func (s *session) dispatch(reqID, method, path string, body []byte, opts DispatchOptions) (uint64, error) {
+	if s.finished.Load() || s.stopped() {
+		return 0, errSessionClosed
 	}
 	f := wire.Frame{
 		V: wire.ProtocolVersion, Type: wire.TypeRequest, ReqID: reqID, Method: method, Path: path,
@@ -202,7 +158,7 @@ func (s *session) dispatch(reqID, method, path string, body []byte, opts Dispatc
 	if len(body) > 0 {
 		f.Body = body
 	}
-	_, err := s.proto.appendReliable(func(seq, ack uint64) wire.Frame {
+	seq, err := s.proto.appendReliable(func(seq, ack uint64) wire.Frame {
 		f.Seq = seq
 		f.Ack = ack
 		return f
@@ -211,10 +167,31 @@ func (s *session) dispatch(reqID, method, path string, body []byte, opts Dispatc
 		if errors.Is(err, errDownOverflow) {
 			s.requestStop(wire.CloseOverflow)
 		}
-		return err
+		return 0, err
 	}
-	s.signal()
-	return nil
+	if w := s.writer.Load(); w != nil {
+		w.kick()
+	}
+	return seq, nil
+}
+
+// Keep the sequence gapless even after the abort acknowledgement expires.
+// A frame already handed to the transport may still run.
+func (p *sessionProto) skipRequest(seq uint64, reqID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if seq <= p.down.Acked() {
+		return
+	}
+	f := wire.Frame{V: wire.ProtocolVersion, Type: wire.TypeRequest, Seq: seq,
+		Ack: p.up.Acked(), ReqID: reqID, Method: wire.MethodSkip, Path: "/"}
+	payload, err := wire.Encode(f)
+	if err == nil {
+		err = p.down.Elide(seq, payload)
+	}
+	if err != nil {
+		log.Printf("[capri-hub] cannot retire request %s seq %d: %v", reqID, seq, err)
+	}
 }
 
 // pushAudience posts one absolute audience snapshot to the writer's
@@ -264,21 +241,22 @@ func (s *session) handleFrame(data []byte) wire.CloseReason {
 		}
 		return wire.CloseUnreadable
 	}
-	// A frame's ack is the peer's watermark over this direction's reliable
-	// log; it is applied before the payload so a respond can never be
-	// processed as "not delivered".
+	s.h.mu.Lock()
+	hs := s.h.hosts[s.hostID]
+	if hs == nil || hs.session != s {
+		s.h.mu.Unlock()
+		return wire.CloseSuperseded
+	}
 	if f.Ack > s.lastDownAck {
 		s.lastDownAck = s.proto.ackDown(f.Ack)
 	}
-	// Any frame from the host proves the link is live and moves the registry
-	// freshness stamp /api/hosts exposes. No hosts_changed: this is per-frame
-	// bookkeeping, not a registry transition.
-	s.probePending = false
-	s.lastFrameAt.Store(time.Now().UnixNano())
-	s.h.touchHost(s.hostID)
+	now := time.Now()
+	hs.info.LastSeen = now
+	s.lastFrameAt.Store(now.UnixNano())
+	s.h.mu.Unlock()
 	switch f.Type {
 	case wire.TypeEvents:
-		return s.handleEvents(data, f)
+		return s.handleEvents(f)
 	case wire.TypeRespond:
 		return s.handleRespond(f)
 	case wire.TypeHeartbeat:
@@ -296,37 +274,26 @@ func (s *session) handleFrame(data []byte) wire.CloseReason {
 // up log is gapless (the host fills a bus gap with trimmed placeholders), so a
 // frame that does not continue the watermark is a protocol violation; the
 // bodies are applied without decode / re-encode on the fan-out path.
-func (s *session) handleEvents(raw []byte, f wire.Frame) wire.CloseReason {
-	var (
-		ready [][]byte
-		ack   uint64
-	)
+func (s *session) handleEvents(f wire.Frame) wire.CloseReason {
+	// Stage on a private receiver. A superseded reader must never move the
+	// shared watermark before its replacement has buffered the events.
+	next := wire.NewReceiver(s.proto.upAcked())
+	first := 0
 	for i, body := range f.Events {
-		seq := f.Seq + uint64(i)
-		payload, a, err := s.proto.accept(seq, body)
+		payload, _, err := next.Accept(f.Seq+uint64(i), body)
 		if err != nil {
-			log.Printf("[capri-hub] host %s: event seq %d out of order: %v", s.hostID, seq, err)
 			return wire.CloseProtocol
 		}
-		if payload != nil {
-			ready = append(ready, payload)
-		}
-		ack = a
-	}
-	if len(ready) > 0 {
-		raws := make([]json.RawMessage, len(ready))
-		for i, b := range ready {
-			raws[i] = b
-		}
-		if !s.h.ingestRawEvents(s, raws) {
-			// A newer session took the host over while these events were
-			// in flight: they belong to a dead epoch and must not be applied.
-			log.Printf("[capri-hub] host %s: superseded session dropped late events", s.hostID)
-			return wire.CloseSuperseded
+		if payload == nil {
+			first++
 		}
 	}
-	if ack > s.lastAckSent {
-		s.h.noteUpAck(s, ack)
+	if first < len(f.Events) {
+		if reason := s.h.ingestRawEvents(s, f.Events[first:], next); reason != 0 {
+			return reason
+		}
+	}
+	if ack := next.Acked(); ack > s.lastAckSent {
 		s.lastAckSent = ack
 		// Confirm immediately so the host can drop its replay copies instead
 		// of waiting for the next heartbeat tick.
@@ -342,34 +309,31 @@ func (s *session) handleEvents(raw []byte, f wire.Frame) wire.CloseReason {
 // immediate hb, so the host learns what it may drop without waiting for the
 // next heartbeat tick.
 func (s *session) handleRespond(f wire.Frame) wire.CloseReason {
-	known, notify := s.h.acceptRespond(s.hostID, f)
+	known, _ := s.h.acceptRespond(s.hostID, f)
 	if !known {
 		log.Printf("[capri-hub] host %s: respond for unknown reqId %s", s.hostID, f.ReqID)
-	}
-	if notify {
-		return s.sendHeartbeat()
 	}
 	return 0
 }
 
 func (s *session) handleHeartbeat(f wire.Frame) wire.CloseReason {
-	// A host probe is answered immediately through the control slot; it rides
-	// the same latest-wins channel as the periodic hb so a busy writer never
-	// accumulates a backlog of probes.
+	// Echo probes individually, even when plain heartbeats coalesce.
 	if f.Probe != 0 {
 		if reason := s.sendProbeAck(f.Probe); reason != 0 {
 			return reason
 		}
 	}
 	if f.ProbeAck != 0 {
-		s.probePending = false
+		if f.ProbeAck == s.probeNonce {
+			s.probePending = false
+		}
 		s.completeProbe(f.ProbeAck)
 	}
 	st, err := f.Heartbeat()
 	if err != nil {
 		return wire.CloseProtocol
 	}
-	s.h.UpdateHostStatus(s.hostID, HostStatusPatch{
+	s.h.updateHostStatus(s.hostID, s, HostStatusPatch{
 		Ready:        &st.Ready,
 		Busy:         &st.Busy,
 		Booting:      &st.Booting,

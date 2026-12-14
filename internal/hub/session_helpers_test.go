@@ -356,7 +356,6 @@ func testSession(h *Hub, hostID string) *session {
 		hostID: hostID,
 		epoch:  hs.proto.epoch,
 		proto:  hs.proto,
-		wake:   make(chan struct{}, 1),
 		stop:   make(chan struct{}),
 	}
 	hs.info.Online = true
@@ -395,24 +394,19 @@ func testIngest(h *Hub, hostID string, raws []json.RawMessage) bool {
 	if s == nil {
 		return false
 	}
-	if !h.ingestRawEvents(s, raws) {
-		return false
-	}
-	var max uint64
+	max := s.proto.upAcked()
+	var valid []json.RawMessage
 	for _, raw := range raws {
 		var meta rawEventMeta
-		if json.Unmarshal(raw, &meta) == nil && meta.Seq > max {
+		if json.Unmarshal(raw, &meta) != nil || meta.Seq == 0 {
+			continue
+		}
+		valid = append(valid, raw)
+		if meta.Seq > max {
 			max = meta.Seq
 		}
 	}
-	if max > 0 {
-		h.mu.Lock()
-		if hs := h.hosts[hostID]; hs != nil && hs.session == s && max > hs.upAcked.Load() {
-			hs.upAcked.Store(max)
-		}
-		h.mu.Unlock()
-	}
-	return true
+	return h.ingestRawEvents(s, valid, wire.NewReceiver(max)) == 0
 }
 
 // ── P1-1: writer goroutine, framing, probes, LastSeen ────────────────

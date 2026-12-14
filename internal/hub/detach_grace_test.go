@@ -105,7 +105,9 @@ func TestDetachGraceExpiryFailsPending(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		resp, err := h.Dispatch(context.Background(), "h1", "POST", "/api/prompt", nil)
+		resp, err := h.DispatchOpts(context.Background(), "h1", "POST", "/api/prompt",
+			json.RawMessage(`{"blocks":[{"type":"text","text":"hello"}]}`),
+			DispatchOptions{IdemKey: "p1", IdemScope: "root"})
 		done <- result{resp, err}
 	}()
 	req := fh.recvType(wire.TypeRequest, 2*time.Second)
@@ -116,7 +118,7 @@ func TestDetachGraceExpiryFailsPending(t *testing.T) {
 	select {
 	case r := <-done:
 		var re *RelayError
-		if !errors.As(r.err, &re) || re.Status != 503 {
+		if !errors.As(r.err, &re) || re.Status != 503 || re.Code != "unknown" {
 			t.Fatalf("dispatch err = %v, want RelayError 503 after the grace", r.err)
 		}
 		if elapsed := time.Since(start); elapsed < grace/2 {
@@ -126,16 +128,31 @@ func TestDetachGraceExpiryFailsPending(t *testing.T) {
 		t.Fatal("request did not fail after the detach grace")
 	}
 
-	// The down log cannot drop one seq without breaking the strict receiver,
-	// so a reconnect may still replay the frame. hello_ack carries the abort,
-	// which the host checks before executing it.
+	// Abort releases any answer the host still holds.
 	again := dialFakeHost(t, h, "h1", 1)
 	if a, ok := findRelayAck(again.ack.RelayAcks, req.ReqID); !ok || !a.Abort {
 		t.Fatalf("hello_ack entry for %s = %+v (found %v), want abort", req.ReqID, a, ok)
 	}
-	if replay := again.recvType(wire.TypeRequest, 2*time.Second); replay.ReqID != req.ReqID {
-		t.Fatalf("replayed request = %q, want %q", replay.ReqID, req.ReqID)
+	assertSkip := func(peer *fakeHost) {
+		t.Helper()
+		replay := peer.recvType(wire.TypeRequest, 2*time.Second)
+		if replay.ReqID != req.ReqID || replay.Seq != req.Seq || replay.Method != wire.MethodSkip ||
+			replay.Path != "/" || len(replay.Body) != 0 || replay.IdemKey != "" {
+			t.Fatalf("abandoned command replayed: %+v", replay)
+		}
 	}
+	assertSkip(again)
+	// A laptop may resume after the bounded abort table expired.
+	h.mu.Lock()
+	ts := h.relayTombstones["h1"][req.ReqID]
+	ts.at = ts.at.Add(-time.Hour)
+	h.relayTombstones["h1"][req.ReqID] = ts
+	h.mu.Unlock()
+	late := dialFakeHost(t, h, "h1", 1)
+	if _, ok := findRelayAck(late.ack.RelayAcks, req.ReqID); ok {
+		t.Fatal("expected abort history to have expired")
+	}
+	assertSkip(late)
 }
 
 // TestNewEpochAttachFailsPendingImmediately: the host process restarted, so
@@ -157,7 +174,14 @@ func TestNewEpochAttachFailsPendingImmediately(t *testing.T) {
 		resp, err := h.Dispatch(context.Background(), "h1", "POST", "/api/prompt", nil)
 		done <- result{resp, err}
 	}()
-	fh.recvType(wire.TypeRequest, 2*time.Second)
+	req := fh.recvType(wire.TypeRequest, 2*time.Second)
+	hb, _ := wire.NewHeartbeat(req.Seq, wire.HeartbeatStatus{Busy: true})
+	fh.send(hb)
+	waitFor(t, func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.hosts["h1"].proto.downAcked() == req.Seq
+	}, time.Second)
 
 	fh.ft.hangup()
 	waitDetached(t, h, "h1")
@@ -167,7 +191,7 @@ func TestNewEpochAttachFailsPendingImmediately(t *testing.T) {
 	select {
 	case r := <-done:
 		var re *RelayError
-		if !errors.As(r.err, &re) || re.Status != 503 {
+		if !errors.As(r.err, &re) || re.Status != 503 || re.Code != "unknown" {
 			t.Fatalf("dispatch err = %v, want RelayError 503 on the epoch change", r.err)
 		}
 	case <-time.After(500 * time.Millisecond):

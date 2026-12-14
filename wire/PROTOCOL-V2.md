@@ -173,11 +173,14 @@ is absolute state and never enters the log.
 
 - Assign: `next++`, stamp `seq`, append to `log`.
 - Ack: `ack >= acked` drops every frame `<= ack`; `acked = max(acked, ack)`.
-- Retransmit on RTO (`2*keepalive`, reset on ack progress): send a bounded
-  batch from the unacked log, starting at `acked+1`. The hub replays at most
-  8 frames / 1MiB per batch; the host replays one contiguous `events` batch
-  capped by `limits.maxFrame`. Entries stay in the log until acknowledged.
-- No max-retry counter. The session idle timer ends a dead link.
+- `events` and `request` use ordered streams. A completed write starts an
+  ack deadline of `2*keepalive`. Only watermark progress renews it. On a
+  stall, close with `liveness` and replay from `acked+1` after reconnect.
+  Pausing the audience suspends the event deadline. Response chunks have
+  independent per-request repair (§5.4).
+- The hub checks session ownership and commits an event batch to its
+  gap-pull buffer before publishing the new watermark. A superseded
+  reader cannot acknowledge events for its successor.
 
 ### 4.2 Receiver
 
@@ -282,11 +285,19 @@ is the repair path.
 - `promptId` stays the prompt's application-level key. `idemKey` is the outer
   relay key: it covers every mutation, including the session creation that
   precedes a prompt, and is understood before any handler runs.
-- Delivery is proven by the host's cumulative `ack`. The frame stays in the
-  down log until that ack covers it (or the epoch ends); RTO replays it.
-  There is no ack-deadline failure: the hub never answers 503 merely because
-  the host has not yet confirmed the frame, because the host may already have
-  executed it.
+- For owner prompts, `direct` and `root` consult each other's journal keys.
+  User and guest scopes remain independent. A successful prompt POST
+  acknowledges Host acceptance. Until the runtime returns successfully,
+  this receipt is replayable in memory and the journal retains `started`.
+  Interruption yields `409 idempotency_outcome_unknown` on retry. A settled
+  receipt includes `replayed:true` on retry so the browser can check the
+  session and reload history if the turn already ended.
+- The cumulative `ack` confirms transport delivery. The request stays in
+  the down log until that ack covers it or the epoch ends. When a browser
+  abandons a request, its unacked slot becomes a `request` with the same
+  `seq` and `reqId`, `method:"SKIP"`, `path:"/"`, and no body or key.
+  The host advances the watermark without calling HTTP. An operation
+  already sent to the host may still execute.
 - A same-epoch reconnect continues the request: the pending entry survives the
   transport drop, the down log is replayed on the new link, and the answer
   still reaches the browser.
@@ -295,10 +306,9 @@ is the repair path.
   the new epoch's down log and relay ack table start empty.
 - A detach with no reconnect keeps pending requests for a grace period
   (`pendingGrace`, 30s) and then fails them. A same-epoch reconnect inside the
-  window invalidates the timer; a later detach restarts it. The grace is what
-  keeps a transient link loss from becoming an ambiguous 503. Expiry adds an
-  abort tombstone, which `hello_ack.relayAcks` carries to a same-epoch
-  reconnect.
+  window invalidates the timer. Expiry replaces any unacked request with
+  `SKIP` and records `abort` for response cleanup. The placeholder outlives
+  the bounded abort history.
 - `RelayTimeout` (45m) is the outer RPC ceiling. capri-host's own
   `relayTimeout` (40m) is deliberately shorter so the host answers with a real
   error before the hub's 504.
@@ -329,8 +339,11 @@ it and `chunkSeq` orders it. A `respond` frame carries:
 The chunk with `more:false` closes the answer. `respond` frames are not part
 of the session seq log; the relay deadline owns their loss.
 
-Delivery proof is the hub's ack table, returned in `hello_ack.relayAcks` and
-refreshed in every `hb.relayAcks`:
+`hello_ack.relayAcks` carries the complete reconciliation table. During
+the session `hb.relayAcks` carries only changes. The writer coalesces them
+by `reqId` and drains up to 128 per heartbeat. A missing entry in an `hb`
+leaves the answer pending. The host can repair a missing acknowledgement
+by resending the oldest unacknowledged chunk.
 
 - one entry per in-flight `(hubBoot, reqId)`;
 - `chunk` is the highest contiguous chunk applied. A chunk at or below it is
@@ -368,10 +381,10 @@ still reaches the browser, and nothing is re-executed.
 - `probe`: a nonce the sender wants echoed. Send one after `ProbeAfter` (7s)
   with no received frame; close with `liveness` if no `probeAck` arrives
   within `ProbeTimeout` (3s).
-- `probeAck`: the same nonce echoed back. The value is opaque and a matching
-  local probe is not required to accept it; zero means absent.
-- `relayAcks`: the hub's current per-request table (§5.4). Empty or absent
-  when nothing is in flight.
+- `probeAck`: only an exact echo clears the outstanding probe. Unrelated
+  traffic refreshes idle time while the probe deadline keeps running.
+- `relayAcks`: pending changes (§5.4). Probes and their echoes omit these
+  entries. Each interleaved heartbeat fits in one transport unit.
 - Any received frame resets the idle timer.
 - `status` is a snapshot; a lost one is corrected by the next `hb`.
 - `status.version` is the host binary's build stamp (optional; older hosts
@@ -415,8 +428,7 @@ One time scale, advertised by the hub:
   `lastSeenAgeMs`, which the hub computes on its own clock; the browser's
   silence probe reads the age (never subtracts the timestamp from its local
   clock) for UI state, while session liveness remains the `hb`/probe clock.
-- Request deadline is RPC, not liveness: delivery has no ack deadline of its
-  own. A pending request ends on a new epoch, after the detach grace
+- An ack stall closes the transport. A pending RPC survives until a new epoch, the detach grace
   (`pendingGrace`, 30s), or at `RelayTimeout` (45m); capri-host answers with
   its own error at 40m.
 
@@ -487,6 +499,10 @@ every frame, including frames above 32KiB.
 
 ## 8. Browser-facing behaviour
 
+- Relay errors before dispatch use `code:"not_delivered"` for offline,
+  failed preflight and capacity failures. After dispatch, a missing answer
+  uses `code:"unknown"`. Both can carry HTTP 503. The browser preserves
+  the original prompt ID and blocks for manual retry.
 - `/ws/fe` frame shapes and `subscribed.seq` stay unchanged.
 - The hub still stamps `hostId` / `hostName` and fans out per host.
 - `trimmed` stays the only placeholder type; `resync` stays the slow-

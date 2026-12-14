@@ -90,7 +90,7 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	sess := hs.session
 	if sess == nil {
 		h.mu.Unlock()
-		return RelayResponse{}, &RelayError{Status: 503, Message: fmt.Sprintf("host %s 当前离线", hostID)}
+		return RelayResponse{}, &RelayError{Status: 503, Code: "not_delivered", Message: fmt.Sprintf("host %s 当前离线", hostID)}
 	}
 	// Each in-flight request can buffer up to a full 28MB answer chunked
 	// across frames, so an unbounded pending table is an unbounded memory
@@ -98,7 +98,7 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	// the browser sees a retryable error, existing requests keep running.
 	if len(h.pending[hostID]) >= maxPendingRelayPerHost {
 		h.mu.Unlock()
-		return RelayResponse{}, &RelayError{Status: 429, Message: "host 在途中继请求过多"}
+		return RelayResponse{}, &RelayError{Status: 429, Code: "not_delivered", Message: "host 在途中继请求过多"}
 	}
 	h.mu.Unlock()
 
@@ -112,7 +112,7 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 			if ctx.Err() != nil {
 				return RelayResponse{}, &RelayError{Status: 499, Message: "客户端已取消"}
 			}
-			return RelayResponse{}, &RelayError{Status: 503, Message: "host 正在重连"}
+			return RelayResponse{}, &RelayError{Status: 503, Code: "not_delivered", Message: "host 正在重连"}
 		}
 	}
 
@@ -126,13 +126,25 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	}
 	if hs.session != sess {
 		h.mu.Unlock()
-		return RelayResponse{}, &RelayError{Status: 503, Message: fmt.Sprintf("host %s 当前离线", hostID)}
+		return RelayResponse{}, &RelayError{Status: 503, Code: "not_delivered", Message: fmt.Sprintf("host %s 当前离线", hostID)}
 	}
 	if len(h.pending[hostID]) >= maxPendingRelayPerHost {
 		h.mu.Unlock()
-		return RelayResponse{}, &RelayError{Status: 429, Message: "host 在途中继请求过多"}
+		return RelayResponse{}, &RelayError{Status: 429, Code: "not_delivered", Message: "host 在途中继请求过多"}
+	}
+	if ctx.Err() != nil {
+		h.mu.Unlock()
+		return RelayResponse{}, &RelayError{Status: 499, Code: "not_delivered", Message: "客户端已取消"}
+	}
+	// Publish the pending entry and its sequence as one operation with
+	// respect to handover, cancellation and response processing.
+	seq, err := sess.dispatch(reqID, method, path, body, opts)
+	if err != nil {
+		h.mu.Unlock()
+		return RelayResponse{}, &RelayError{Status: 503, Code: "not_delivered", Message: fmt.Sprintf("host %s 已断开", hostID)}
 	}
 	pr := &pendingReq{
+		seq:  seq,
 		resp: make(chan RelayResponse, 1),
 		done: make(chan struct{}),
 	}
@@ -141,14 +153,6 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	}
 	h.pending[hostID][reqID] = pr
 	h.mu.Unlock()
-
-	// Delivery is the session's problem: the frame is logged and retransmitted
-	// until the host's cumulative ack covers it. A failure here means the
-	// frame was never appended, so the host cannot have executed it.
-	if err := sess.dispatch(reqID, method, path, body, opts); err != nil {
-		h.dropPending(hostID, reqID)
-		return RelayResponse{}, &RelayError{Status: 503, Message: fmt.Sprintf("host %s 已断开", hostID)}
-	}
 
 	timer := time.NewTimer(RelayTimeout)
 	defer timer.Stop()
@@ -165,15 +169,20 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 		case resp := <-pr.resp:
 			return resp, nil
 		case <-pr.done:
-			return RelayResponse{}, &RelayError{Status: 503, Message: fmt.Sprintf("host %s 已断开", hostID)}
+			return RelayResponse{}, &RelayError{Status: 503, Code: "unknown", Message: fmt.Sprintf("host %s 已断开", hostID)}
 		case <-ctx.Done():
 			// Browser gone: stop waiting and release the pending slot. The host
 			// keeps executing; its late respond simply finds no pending entry.
 			h.dropPending(hostID, reqID)
-			return RelayResponse{}, &RelayError{Status: 499, Message: "客户端已取消"}
+			return RelayResponse{}, &RelayError{Status: 499, Code: "unknown", Message: "客户端已取消"}
 		case <-timer.C:
 			h.dropPending(hostID, reqID)
-			return RelayResponse{}, &RelayError{Status: 504, Message: "中继超时"}
+			select {
+			case resp := <-pr.resp:
+				return resp, nil
+			default:
+				return RelayResponse{}, &RelayError{Status: 504, Code: "unknown", Message: "中继超时"}
+			}
 		}
 	}
 }
@@ -185,16 +194,7 @@ func (h *Hub) dropPending(hostID, reqID string) {
 		h.addAbortTombstoneLocked(hostID, reqID)
 		pr.parked = nil
 	}
-	var sess *session
-	if hs := h.hosts[hostID]; hs != nil {
-		sess = hs.session
-	}
 	h.mu.Unlock()
-	// Browser cancel / relay timeout also creates an abort: tell the host
-	// immediately so a late request is not executed after the browser left.
-	if pr != nil && sess != nil {
-		sess.notifyAckTable()
-	}
 }
 
 // takePendingLocked removes one pending request and reports it, or nil when
@@ -208,6 +208,9 @@ func (h *Hub) takePendingLocked(hostID, reqID string) *pendingReq {
 	if !ok {
 		return nil
 	}
+	if hs := h.hosts[hostID]; hs != nil && hs.proto != nil && pr.seq != 0 {
+		hs.proto.skipRequest(pr.seq, reqID)
+	}
 	delete(m, reqID)
 	if len(m) == 0 {
 		delete(h.pending, hostID)
@@ -218,7 +221,7 @@ func (h *Hub) takePendingLocked(hostID, reqID string) *pendingReq {
 // relayAcks returns the hub's per-request acknowledgement table for hostID:
 // every pending request with its highest contiguous chunk, every recently
 // resolved request marked done, and every aborted request marked abort. It is
-// carried by hello_ack (same-epoch resume) and by every hb the session sends.
+// carried by hello_ack. Ordinary heartbeats send only changes since the last write.
 func (h *Hub) relayAcks(hostID string) []wire.RelayAck {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -252,6 +255,44 @@ func (h *Hub) relayAcksLocked(hostID string) []wire.RelayAck {
 	return out
 }
 
+// Coalesce changes by request until the writer takes them. A failed write
+// ends this link; the next handshake reconciles the full table.
+func (h *Hub) queueRelayAckLocked(hostID string, ack wire.RelayAck) {
+	hs := h.hosts[hostID]
+	if hs == nil || hs.session == nil {
+		return
+	}
+	s := hs.session
+	if s.relayChanges == nil {
+		s.relayChanges = make(map[string]wire.RelayAck)
+	}
+	s.relayChanges[ack.ReqID] = ack
+	if len(s.relayChanges) > maxRelayTombstonesPerHost+maxPendingRelayPerHost {
+		s.requestStop(wire.CloseOverflow)
+		return
+	}
+	if w := s.writer.Load(); w != nil {
+		w.postHeartbeat()
+	}
+}
+
+// Requests use decimal uint64 IDs. Even with maximum counters, 128 entries
+// fit comfortably in a single transport unit between two request fragments.
+const heartbeatAckBatch = 128
+
+func (s *session) takeRelayChanges() (acks []wire.RelayAck, more bool) {
+	s.h.mu.Lock()
+	defer s.h.mu.Unlock()
+	for id, ack := range s.relayChanges {
+		acks = append(acks, ack)
+		delete(s.relayChanges, id)
+		if len(acks) == heartbeatAckBatch {
+			break
+		}
+	}
+	return acks, len(s.relayChanges) > 0
+}
+
 // addRelayTombstoneLocked records how one request ended. Bounded by count
 // (oldest evicted) so a long-running hub with many short relay calls cannot
 // grow the ack table without limit. Callers hold h.mu.
@@ -265,6 +306,7 @@ func (h *Hub) addRelayTombstoneLocked(hostID string, ack wire.RelayAck) {
 		h.relayTombstones[hostID] = m
 	}
 	m[ack.ReqID] = relayTombstone{ack: ack, at: time.Now()}
+	h.queueRelayAckLocked(hostID, ack)
 	if len(m) <= maxRelayTombstonesPerHost {
 		return
 	}
@@ -284,6 +326,7 @@ func (h *Hub) addRelayTombstoneLocked(hostID string, ack wire.RelayAck) {
 func (h *Hub) addAbortTombstoneLocked(hostID, reqID string) {
 	if m := h.relayTombstones[hostID]; m != nil {
 		if ts, ok := m[reqID]; ok && ts.ack.Done {
+			h.queueRelayAckLocked(hostID, ts.ack)
 			return
 		}
 	}
@@ -335,7 +378,8 @@ func (h *Hub) acceptRespond(hostID string, f wire.Frame) (known, notify bool) {
 		return false, false
 	}
 	if f.ChunkSeq <= pr.nextChunk {
-		// Duplicate: the ack table already covers it.
+		// Repair a lost response acknowledgement.
+		h.queueRelayAckLocked(hostID, wire.RelayAck{ReqID: f.ReqID, Chunk: pr.nextChunk})
 		return true, false
 	}
 	if f.ChunkSeq > pr.nextChunk+1 {
@@ -417,6 +461,7 @@ func (h *Hub) applyRespondLocked(hostID, reqID string, pr *pendingReq, f wire.Fr
 	pr.nextChunk = f.ChunkSeq
 	applied = true
 	if f.More {
+		h.queueRelayAckLocked(hostID, wire.RelayAck{ReqID: reqID, Chunk: pr.nextChunk})
 		return false, applied
 	}
 	pr.finalChunk = f.ChunkSeq
@@ -454,7 +499,7 @@ func (h *Hub) failRelayRequestLocked(hostID, reqID, reason string) {
 	h.addAbortTombstoneLocked(hostID, reqID)
 	pr.chunks = nil
 	pr.parked = nil
-	body, _ := json.Marshal(map[string]any{"ok": false, "error": reason})
+	body, _ := json.Marshal(map[string]any{"ok": false, "error": reason, "code": "unknown"})
 	pr.resp <- RelayResponse{Status: 502, Body: body}
 }
 

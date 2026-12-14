@@ -383,7 +383,7 @@ func TestDispatchPreflightFailureWritesNoRequest(t *testing.T) {
 	select {
 	case err := <-done:
 		var re *RelayError
-		if !errors.As(err, &re) || re.Status != 503 || re.Message != "host 正在重连" {
+		if !errors.As(err, &re) || re.Status != 503 || re.Code != "not_delivered" || re.Message != "host 正在重连" {
 			t.Fatalf("dispatch err = %v, want RelayError 503 host 正在重连", err)
 		}
 	case <-time.After(2 * time.Second):

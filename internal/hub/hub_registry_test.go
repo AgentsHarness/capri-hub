@@ -102,10 +102,44 @@ func TestUnpair(t *testing.T) {
 	}
 }
 
+func TestPairUpdatesExistingOwnerSubscriptions(t *testing.T) {
+	h := NewWithDir("")
+	user, _, err := h.CreateUser("Alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stopAdmin, _, ok := h.TrySubscribeScopedInfo(0, "", "root", "admin", SubscriberInfo{})
+	if !ok {
+		t.Fatal("admin subscription refused")
+	}
+	defer stopAdmin()
+	_, stopUser, _, ok := h.TrySubscribeUserInfo(0, "", user, SubscriberInfo{})
+	if !ok {
+		t.Fatal("user subscription refused")
+	}
+	defer stopUser()
+	testPair(t, h, "first", "first")
+	if got := h.SubscriberCountFor("first"); got != 1 {
+		t.Fatalf("first host has %d watchers, want only root", got)
+	}
+	code, _ := h.UserPairingCode(user.ID)
+	_, id, err := h.PairAs(user.ID, code, "first", "user device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id == "first" || h.SubscriberCountFor(id) != 1 || h.SubscriberCountFor("first") != 1 {
+		t.Fatal("ownership changed across accounts")
+	}
+	stopAdmin()
+	if h.SubscriberCountFor("first") != 0 || h.SubscriberCountFor(id) != 1 {
+		t.Fatal("user received the admin's host")
+	}
+}
+
 func TestUnpairKicksLiveSubscribers(t *testing.T) {
 	h := NewWithDir("")
 	testPair(t, h, "h1", "H1")
-	_, unsub, kicked, ok := h.TrySubscribeScopedInfo(0, "", "root", "admin", []string{"h1"}, SubscriberInfo{Role: "admin"})
+	_, unsub, kicked, ok := h.TrySubscribeScopedInfo(0, "", "root", "admin", SubscriberInfo{Role: "admin"})
 	if !ok {
 		t.Fatal("subscribe refused")
 	}

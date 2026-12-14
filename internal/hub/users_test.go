@@ -132,7 +132,7 @@ func TestDropUserSubscribersKicksUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, unsub, kicked, ok := h.TrySubscribeUserInfo(0, "", u, nil, SubscriberInfo{Role: "user"})
+	_, unsub, kicked, ok := h.TrySubscribeUserInfo(0, "", u, SubscriberInfo{Role: "user"})
 	if !ok {
 		t.Fatal("user subscribe refused")
 	}

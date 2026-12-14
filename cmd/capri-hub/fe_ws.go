@@ -78,7 +78,7 @@ func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 			// events. Admin's extra reach is the management API, not the
 			// event stream.
 			ch, unsub, subKicked, ok = h.TrySubscribeScopedInfo(maxFESubscribers, hostID,
-				ident.hostScope(), ident.Role, h.HostIDsForUser(ident.hostScope()), info)
+				ident.hostScope(), ident.Role, info)
 		}
 		if !ok {
 			_ = conn.Close(websocket.StatusTryAgainLater, "too many subscribers")
@@ -330,11 +330,6 @@ func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 					if ident.isGuest() && session != "" && !hub.GuestAllowsSession(ident.asGuestToken(), target, session) {
 						continue
 					}
-				}
-				if ident.isUser() {
-					// A user may have paired a new host since this socket
-					// opened; refresh the fan-out whitelist before moving.
-					h.SetSubscriberUserHosts(ch, h.HostIDsForUser(ident.UserID))
 				}
 				if !h.SetSubscriberHost(ch, target) {
 					continue

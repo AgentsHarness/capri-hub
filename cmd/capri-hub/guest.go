@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/AgentsHarness/capri-hub/internal/hub"
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"io"
 	"net/http"
 	"strconv"
@@ -19,44 +20,44 @@ import (
 // /api/* is 403 for guests. Rewriting (sessionId/cwd forced into the
 // whitelist) happens for the session-scoped subset below.
 var guestRelayPaths = map[string]bool{
-	"/api/session-updates":       true,
+	capri.UpdatesPath:            true,
 	"/api/session-running-tasks": true,
-	"/api/session-stats":         true,
+	capri.StatsPath:              true,
 	"/api/session-plan":          true,
-	"/api/session-info":          true,
-	"/api/session/info":          true,
-	"/api/session/usage":         true,
-	"/api/git-info":              true,
+	capri.InfoPath:               true,
+	capri.DetailsPath:            true,
+	capri.UsagePath:              true,
+	capri.GitInfoPath:            true,
 	"/api/subagent/get":          true,
 	"/api/subagent/list-running": true,
 	"/api/task-list":             true,
 	"/api/task-output":           true,
-	"/api/status":                true,
+	capri.StatusPath:             true,
 }
 
 // guestSessionPaths take a top-level sessionId, and most also a cwd. The
 // guest relay force-rewrites both to a whitelisted (session, cwd) pair so a
 // hand-crafted request cannot read another session.
 var guestCwdPaths = map[string]bool{
-	"/api/session-updates":       true,
+	capri.UpdatesPath:            true,
 	"/api/session-running-tasks": true,
-	"/api/session-stats":         true,
+	capri.StatsPath:              true,
 	"/api/session-plan":          true,
-	"/api/session-info":          true,
-	"/api/git-info":              true,
+	capri.InfoPath:               true,
+	capri.GitInfoPath:            true,
 	"/api/task-output":           true,
 }
 
 // guestSessionPaths are those whose body carries sessionId at the top level.
 var guestSessionPaths = map[string]bool{
-	"/api/session-updates":       true,
+	capri.UpdatesPath:            true,
 	"/api/session-running-tasks": true,
-	"/api/session-stats":         true,
+	capri.StatsPath:              true,
 	"/api/session-plan":          true,
-	"/api/session-info":          true,
-	"/api/session/info":          true,
-	"/api/session/usage":         true,
-	"/api/git-info":              true,
+	capri.InfoPath:               true,
+	capri.DetailsPath:            true,
+	capri.UsagePath:              true,
+	capri.GitInfoPath:            true,
 	"/api/subagent/list-running": true,
 	"/api/task-list":             true,
 	"/api/task-output":           true,
@@ -120,6 +121,9 @@ func deriveGuestPending(reqs []any, sessionID string) (kind string, count int, r
 }
 
 func guestPendingKind(req map[string]any) string {
+	if params, ok := req["params"].(map[string]any); ok && params["interactionKind"] == "permission" {
+		return "permission"
+	}
 	method, _ := req["method"].(string)
 	if k, ok := guestPendingKinds[method]; ok {
 		return k
@@ -364,7 +368,11 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 		if err != nil {
 			var re *hub.RelayError
 			if errors.As(err, &re) {
-				writeJSON(w, re.Status, map[string]any{"ok": false, "error": re.Message})
+				body := map[string]any{"ok": false, "error": re.Message}
+				if re.Code != "" {
+					body["code"] = re.Code
+				}
+				writeJSON(w, re.Status, body)
 			} else {
 				writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
 			}
@@ -379,9 +387,9 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 		respBody := resp.Body
 		if ident.isGuest() && status >= 200 && status < 300 {
 			switch r.URL.Path {
-			case "/api/status":
+			case capri.StatusPath:
 				respBody = redactGuestStatus(ident, hostID, r.URL.Query().Get("session"), respBody)
-			case "/api/session-updates":
+			case capri.UpdatesPath:
 				// 访客读历史时才补父子关系：早于本次页面打开（或早于 hub
 				// 重启）派出的子代理，subagent_spawned 事件没经过本进程，
 				// 这里从父会话的 updates.jsonl 里补回来。回退用的父会话取

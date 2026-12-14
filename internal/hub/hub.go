@@ -40,10 +40,8 @@ const (
 	// deliberately shorter, so the host answers with a real error before this
 	// 504 fires.
 	//
-	// Delivery itself has no ack deadline: a request frame stays in the down
-	// log until the host's cumulative ack covers it, and a detached session
-	// keeps its pending requests through pendingGrace so a same-epoch
-	// reconnect can still deliver the answer.
+	// An ack stall closes the transport. Pending requests survive through
+	// pendingGrace so a same-epoch reconnect can still deliver the answer.
 	RelayTimeout = 45 * time.Minute
 	// eventBufCap bounds per-host buffered events for gap-pull. It MUST
 	// stay ≥ the host's replay ring (capri-host internal/hub replayCap =
@@ -106,12 +104,8 @@ var (
 	maxParkedRelayBytesPerHost  = 2 * (maxChunkedRelayBody*4/3 + hostRelayChunkSize)
 )
 
-// The ack table keeps a tombstone for every resolved or aborted request until
-// the down-log request itself can no longer be replayed. A same-epoch reconnect
-// may replay an unacked request for as long as RelayTimeout, so the tombstone
-// must outlive that window plus the detach grace; a shorter TTL would let a
-// late replay execute a request the browser was already told failed. Bounded by
-// count and age.
+// Recent terminal acknowledgements release retained answers on reconnect.
+// SKIP in the down log prevents abandoned work from replaying after eviction.
 var (
 	maxRelayTombstonesPerHost = 1024
 	relayTombstoneTTL         = RelayTimeout + time.Minute
@@ -173,6 +167,7 @@ type BrowserPrefs struct {
 type RelayError struct {
 	Status  int
 	Message string
+	Code    string
 }
 
 func (e *RelayError) Error() string { return e.Message }
@@ -234,6 +229,7 @@ type RelayResponse struct {
 type pendingReq struct {
 	resp chan RelayResponse
 	done chan struct{}
+	seq  uint64 // down log slot to retire if this request is abandoned
 
 	// Ordered relay response assembly (see Hub.acceptRespond). A body over
 	// the host's relay chunk size arrives as several `respond` frames of

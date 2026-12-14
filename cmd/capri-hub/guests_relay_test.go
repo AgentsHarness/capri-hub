@@ -531,3 +531,26 @@ func TestGuestRefresh(t *testing.T) {
 	}
 	_ = body
 }
+
+func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
+	f := newGuestFixture(t)
+	id := "pi_" + strings.Repeat("b", 32)
+	guest, err := f.h.CreateGuestToken("metrics", 0, []hub.GuestSession{{HostID: "h1", SessionID: id, Cwd: "/pi"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info"} {
+		res, data := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "other", "cwd": "/unshared"})
+		if res.StatusCode != 200 {
+			t.Fatalf("%s: %v", path, data)
+		}
+		sent := data["echo"].(map[string]any)["body"].(map[string]any)
+		if sent["sessionId"] != id || (path == "/api/session-stats" || path == "/api/git-info") && sent["cwd"] != "/pi" {
+			t.Fatalf("%s crossed session scope: %v", path, sent)
+		}
+	}
+	res, _ := f.do(t, guest.Token, http.MethodPost, "/api/usage-report?host=h1", map[string]any{"sessionId": id})
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatal("guest gained access to host report")
+	}
+}

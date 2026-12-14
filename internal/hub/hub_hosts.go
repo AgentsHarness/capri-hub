@@ -12,7 +12,7 @@ import (
 
 // attach installs a hello's session in the registry and returns the hello_ack
 // it must answer with. old is the session this one supersedes (same host, any
-// epoch); its loop is stopped by the caller.
+// epoch). Stop it before publishing the new owner of the down log.
 //
 // A same-epoch reconnect resumes the existing protocol state, so the peer's
 // unacked log is replayed against the same watermarks and resume.up is
@@ -31,6 +31,9 @@ func (h *Hub) attach(hostID string, epoch, resumeUp, resumeDown uint64, deflate 
 		return nil, nil, wire.HelloAck{}, ErrHostUnknown
 	}
 	old = hs.session
+	if old != nil {
+		old.requestStop(wire.CloseSuperseded)
+	}
 	// Any attach cancels a pending detach grace: a same-epoch resume keeps the
 	// pending table, a new epoch fails it below.
 	hs.pendingGraceToken++
@@ -70,8 +73,6 @@ func (h *Hub) attach(hostID string, epoch, resumeUp, resumeDown uint64, deflate 
 		hostID: hostID,
 		epoch:  epoch,
 		proto:  hs.proto,
-		wake:   make(chan struct{}, 1),
-		notify: make(chan struct{}, 1),
 		stop:   make(chan struct{}),
 	}
 	// The hello handshake is itself a fresh frame; a Dispatch that races the
@@ -179,29 +180,6 @@ func (h *Hub) schedulePendingGrace(hostID string, token uint64) {
 	time.AfterFunc(grace, fail)
 }
 
-// noteUpAck mirrors the receiver's watermark for readers that outlive the
-// session (LastSeq, SeqByHost, the FE hello).
-func (h *Hub) noteUpAck(s *session, ack uint64) {
-	h.mu.Lock()
-	if hs := h.hosts[s.hostID]; hs != nil && hs.session == s {
-		if ack > hs.upAcked.Load() {
-			hs.upAcked.Store(ack)
-		}
-	}
-	h.mu.Unlock()
-}
-
-// touchHost refreshes the host's freshness stamp for a received frame. It is
-// deliberately silent: hosts_changed is a registry transition (attach/detach,
-// status flip), not a per-frame broadcast.
-func (h *Hub) touchHost(hostID string) {
-	h.mu.Lock()
-	if hs := h.hosts[hostID]; hs != nil {
-		hs.info.LastSeen = time.Now()
-	}
-	h.mu.Unlock()
-}
-
 // heartbeatStatus snapshots the registry view a heartbeat carries. The shared
 // envelope gives hb a status field in both directions; on the way down it is
 // informational — the host's own last report, never a command.
@@ -225,16 +203,15 @@ func (h *Hub) heartbeatStatus(hostID string) wire.HeartbeatStatus {
 // the new-epoch, unpair and detach-grace path: none of them can still deliver
 // an answer, so the whole table is terminal. Caller must hold h.mu.
 func (h *Hub) failPendingLocked(hostID string) {
-	for reqID, pr := range h.pending[hostID] {
+	for reqID := range h.pending[hostID] {
 		// The host must drop any answer it still holds for these; a same-epoch
 		// reconnect learns it from hello_ack.relayAcks. A new epoch clears the
 		// table instead: its down log starts empty, so there is nothing to
 		// abort.
 		h.addAbortTombstoneLocked(hostID, reqID)
+		pr := h.takePendingLocked(hostID, reqID)
 		close(pr.done)
-		delete(h.pending[hostID], reqID)
 	}
-	delete(h.pending, hostID)
 }
 
 // evSeq normalizes an event's seq across Go-native (uint64) and
@@ -273,9 +250,13 @@ type HostStatusPatch struct {
 // transcript buffer. Port and version flips are also persisted (the FE may
 // need them after a hub restart before the next heartbeat).
 func (h *Hub) UpdateHostStatus(hostID string, p HostStatusPatch) bool {
+	return h.updateHostStatus(hostID, nil, p)
+}
+
+func (h *Hub) updateHostStatus(hostID string, source *session, p HostStatusPatch) bool {
 	h.mu.Lock()
 	hs := h.hosts[hostID]
-	if hs == nil {
+	if hs == nil || (source != nil && hs.session != source) {
 		h.mu.Unlock()
 		return false
 	}

@@ -8,6 +8,62 @@ import (
 	"github.com/AgentsHarness/capri-hub/wire"
 )
 
+func TestHandoverOnlyAcknowledgesBufferedEvents(t *testing.T) {
+	h := NewWithDir("")
+	testPair(t, h, "h1", "H1")
+	old, _, _, err := h.attach("h1", 1, 0, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, _, _, err := h.attach("h1", 1, 0, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh.writer.Store(newWriter(fresh, newFakeTransport(), false))
+	frame := wire.Frame{V: wire.ProtocolVersion, Type: wire.TypeEvents, Seq: 1,
+		Events: []json.RawMessage{json.RawMessage(`{"seq":1,"type":"done","sessionId":"s1"}`)}}
+	data, err := wire.Encode(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.handleFrame(data) != wire.CloseSuperseded || fresh.proto.upAcked() != 0 {
+		t.Fatal("superseded reader advanced the shared receiver")
+	}
+	frame.Events = append(frame.Events, json.RawMessage(`{"seq":2,"sessionId":123}`))
+	bad, err := wire.Encode(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.handleFrame(bad) != wire.CloseUnreadable || fresh.proto.upAcked() != 0 || len(h.EventsAfter("h1", 0)) != 0 {
+		t.Fatal("invalid batch partially applied")
+	}
+	if fresh.handleFrame(data) != 0 || fresh.handleFrame(data) != 0 ||
+		h.LastSeq("h1") != 1 || fresh.proto.upAcked() != 1 || len(h.EventsAfter("h1", 0)) != 1 {
+		t.Fatal("replay must commit the event and both watermarks exactly once")
+	}
+}
+
+func TestProbeRequiresMatchingEchoDespiteTraffic(t *testing.T) {
+	shortProbe(t, 50*time.Millisecond, 100*time.Millisecond)
+	h := NewWithDir("")
+	testPair(t, h, "h1", "H1")
+	fh := dialFakeHost(t, h, "h1", 1)
+	probe := fh.recvType(wire.TypeHeartbeat, time.Second)
+	if probe.Probe == 0 {
+		t.Fatal("missing probe")
+	}
+	wrong, _ := wire.NewHeartbeatProbe(0, probe.Probe+1, wire.HeartbeatStatus{}, true)
+	fh.send(wrong)
+	hb, _ := wire.NewHeartbeat(0, wire.HeartbeatStatus{Busy: true})
+	fh.send(hb)
+	if reason := fh.waitReason(time.Second); reason != wire.CloseLiveness {
+		t.Fatalf("close = %v", reason)
+	}
+	if len(fh.ft.outbox) > 0 {
+		t.Fatal("unrelated traffic reset the probe deadline")
+	}
+}
+
 // TestSessionHandshake pins the hello_ack contents the host depends on: the
 // authoritative watermarks, the audience snapshot with a non-zero generation,
 // the advertised liveness and limits, and the deflate echo.
@@ -392,19 +448,13 @@ func TestSessionIdleClose(t *testing.T) {
 	waitFor(t, func() bool { return !h.ListHosts()[0].Online }, time.Second)
 }
 
-// TestSessionRequestSurvivesOneLostFrame: delivery is proven by the host's
-// cumulative ack, and a lost request frame is replayed at RTO (2*keepalive).
-// There is no ack deadline that could fail the request before that replay.
-func TestSessionRequestSurvivesOneLostFrame(t *testing.T) {
-	// Production liveness: keepalive 5s -> RTO 10s. The fake host does not
-	// answer probes, so push the probe horizon past this test's retransmit.
-	shortLiveness(t, 5, 20)
-	shortProbe(t, 30*time.Second, 3*time.Second)
+// A stalled acknowledgement forces resume on a new transport. The browser
+// keeps waiting and the same request gets its answer after resume.
+func TestSessionRequestSurvivesAckStall(t *testing.T) {
+	shortLiveness(t, 1, 20)
 	h := NewWithDir("")
 	testPair(t, h, "h1", "H1")
 	fh := dialFakeHost(t, h, "h1", 1)
-
-	rto := 2 * time.Duration(SessionLiveness.Keepalive) * time.Second
 
 	done := make(chan RelayResponse, 1)
 	go func() {
@@ -414,7 +464,12 @@ func TestSessionRequestSurvivesOneLostFrame(t *testing.T) {
 
 	// Lose the first request frame: receive it and ack nothing.
 	first := fh.recvType(wire.TypeRequest, 2*time.Second)
-	second := fh.recvType(wire.TypeRequest, rto+2*time.Second)
+	if got := fh.waitReason(4 * time.Second); got != wire.CloseLiveness {
+		t.Fatalf("stalled request close = %s", got)
+	}
+	fh.noFrame(20 * time.Millisecond)
+	fh = dialFakeHost(t, h, "h1", 1)
+	second := fh.recvType(wire.TypeRequest, 2*time.Second)
 	if second.Seq != first.Seq || second.ReqID != first.ReqID {
 		t.Fatalf("retransmit = seq %d req %q, want the original seq %d req %q",
 			second.Seq, second.ReqID, first.Seq, first.ReqID)
@@ -475,22 +530,18 @@ func TestSessionRequestAckStopsRetransmit(t *testing.T) {
 	fh.noFrame(1500 * time.Millisecond)
 }
 
-// TestSessionRetransmitsUnackedRequest: an unacked down frame is replayed at
-// RTO (2*keepalive), byte-identical, with no max-retry counter.
-func TestSessionRetransmitsUnackedRequest(t *testing.T) {
+// Ordinary heartbeats without ack progress must not keep a stuck request alive.
+func TestSessionAckStallDespiteTraffic(t *testing.T) {
 	shortLiveness(t, 1, 10)
 	h := NewWithDir("")
 	testPair(t, h, "h1", "H1")
 	fh := dialFakeHost(t, h, "h1", 1)
-
 	go func() { _, _ = h.Dispatch(t.Context(), "h1", "GET", "/api/status", nil) }()
-
-	first := fh.recvType(wire.TypeRequest, 2*time.Second)
-	// The replay is scheduled at 2*keepalive; leave headroom for a loaded CI
-	// scheduler without changing what the test proves.
-	second := fh.recvType(wire.TypeRequest, 5*time.Second)
-	if second.Seq != first.Seq || second.ReqID != first.ReqID {
-		t.Fatalf("retransmit = seq %d req %q, want the original seq %d req %q",
-			second.Seq, second.ReqID, first.Seq, first.ReqID)
+	fh.recvType(wire.TypeRequest, 2*time.Second)
+	fh.recvType(wire.TypeHeartbeat, 2*time.Second)
+	hb, _ := wire.NewHeartbeat(0, wire.HeartbeatStatus{})
+	fh.send(hb)
+	if reason := fh.waitReason(2500 * time.Millisecond); reason != wire.CloseLiveness {
+		t.Fatalf("close = %v", reason)
 	}
 }

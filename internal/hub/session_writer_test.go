@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +11,51 @@ import (
 
 	"github.com/AgentsHarness/capri-hub/wire"
 )
+
+func TestHeartbeatCoalescesRelayChangesAndRepairsLateResponses(t *testing.T) {
+	h := NewWithDir("")
+	testPair(t, h, "h1", "H1")
+	s, _, _, err := h.attach("h1", 1, 0, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWriter(s, newFakeTransport(), false)
+	s.writer.Store(w)
+	const count = 1024
+	h.mu.Lock()
+	for i := 1; i <= count; i++ {
+		h.addDoneTombstoneLocked("h1", strconv.Itoa(i), 1)
+	}
+	h.mu.Unlock()
+	seen := map[string]bool{}
+	for w.controlLen() > 0 {
+		data, ok := w.takeControl()
+		f, err := wire.Decode(data)
+		if !ok || err != nil || len(data) > wire.UnitSize || len(f.RelayAcks) == 0 {
+			t.Fatalf("invalid heartbeat (%d bytes): %v", len(data), err)
+		}
+		for _, a := range f.RelayAcks {
+			if !a.Done || seen[a.ReqID] {
+				t.Fatalf("invalid or repeated terminal ack %+v", a)
+			}
+			seen[a.ReqID] = true
+		}
+	}
+	if len(seen) != count {
+		t.Fatalf("coalescing lost %d terminal acks", count-len(seen))
+	}
+	w.postHeartbeat()
+	data, _ := w.takeControl()
+	if f, err := wire.Decode(data); err != nil || len(f.RelayAcks) != 0 {
+		t.Fatalf("idle heartbeat repeated old acks: %s", data)
+	}
+	s.handleRespond(respondFrame("5", 1, 200, []byte(`{}`), false))
+	data, _ = w.takeControl()
+	f, err := wire.Decode(data)
+	if err != nil || len(f.RelayAcks) != 1 || f.RelayAcks[0].ReqID != "5" || !f.RelayAcks[0].Done {
+		t.Fatalf("missing late response repair: %s", data)
+	}
+}
 
 // TestWriterInterleavesControlBetweenUnits: a large reliable frame is written
 // as transport units, and an hb posted while the frame is being written lands
@@ -22,9 +68,13 @@ func TestWriterInterleavesControlBetweenUnits(t *testing.T) {
 	var once sync.Once
 	fh.ft.onFragment(func() {
 		once.Do(func() {
-			// A new up seq makes the session post an hb on the control slot
-			// while the writer is parked between fragments.
-			fh.events(1, 0, chunkEvent(1, "tick"))
+			// A burst of terminal acks must fit between fragments, even when
+			// the complete table would itself require fragmentation on QUIC.
+			h.mu.Lock()
+			for i := 0; i < 1024; i++ {
+				h.addDoneTombstoneLocked("h1", strconv.Itoa(i+10000), 1)
+			}
+			h.mu.Unlock()
 			waitFor(t, func() bool {
 				h.mu.Lock()
 				s := h.hosts["h1"].session
@@ -68,6 +118,9 @@ func TestWriterInterleavesControlBetweenUnits(t *testing.T) {
 			}
 			continue
 		}
+		if len(raw) > wire.UnitSize {
+			t.Fatalf("interleaved heartbeat requires multiple units: %d bytes", len(raw))
+		}
 		f, err := wire.Decode(raw)
 		if err != nil {
 			t.Fatalf("decode control frame: %v", err)
@@ -102,10 +155,8 @@ func TestWriterDoesNotBlockSessionLoop(t *testing.T) {
 	waitFor(t, func() bool { return h.LastSeq("h1") == 1 }, 2*time.Second)
 }
 
-// TestRTOReplaySuppressedWhileWriterBusy: a write stalled past the RTO does not
-// queue a replay behind itself; after the write completes the request exists
-// on the wire exactly once.
-func TestRTOReplaySuppressedWhileWriterBusy(t *testing.T) {
+// A stalled write must not start the ack deadline before the last unit.
+func TestAckDeadlineDeferredWhileWriterBusy(t *testing.T) {
 	shortLiveness(t, 1, 10)
 	h := NewWithDir("")
 	testPair(t, h, "h1", "H1")
@@ -116,7 +167,7 @@ func TestRTOReplaySuppressedWhileWriterBusy(t *testing.T) {
 	go func() { _, _ = h.Dispatch(context.Background(), "h1", "GET", "/api/status", nil) }()
 	waitWriterBusy(t, h, "h1")
 
-	// Two RTO periods pass with the writer stuck in one write.
+	// Wait past the two-second ack timeout while the first write is blocked.
 	time.Sleep(3 * time.Second)
 	close(release)
 

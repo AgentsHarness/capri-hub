@@ -16,6 +16,11 @@ import (
 // ProtocolVersion is the only envelope version this module speaks.
 const ProtocolVersion = 3
 
+// MethodSkip consumes an abandoned request's seq without invoking HTTP.
+// The placeholder uses path "/" and carries no original body or key, so
+// even an older peer cannot execute the abandoned operation.
+const MethodSkip = "SKIP"
+
 // Frame types.
 const (
 	TypeHello     = "hello"

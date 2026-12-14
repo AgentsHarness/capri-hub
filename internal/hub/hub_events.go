@@ -3,6 +3,7 @@ package hub
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/AgentsHarness/capri-hub/wire"
 	"sort"
 )
 
@@ -69,7 +70,7 @@ func (h *Hub) noteSpawnFromRaw(hostID string, raw json.RawMessage) {
 	if json.Unmarshal(raw, &m) != nil {
 		return
 	}
-	h.noteGuestChild(hostID, m.SessionID, m.Update.ChildSessionID, m.Update.SubagentID)
+	h.noteGuestChildLocked(hostID, m.SessionID, m.Update.ChildSessionID, m.Update.SubagentID)
 }
 
 // rawSessionKey carries the shallow-parsed sessionId of a raw event through
@@ -102,10 +103,15 @@ const guestChildCap = 4096
 // noteGuestChild records that childSID (and its subagent id, when it differs)
 // belongs to parentSID on hostID.
 func (h *Hub) noteGuestChild(hostID, parentSID, childSID, subagentID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.noteGuestChildLocked(hostID, parentSID, childSID, subagentID)
+}
+
+func (h *Hub) noteGuestChildLocked(hostID, parentSID, childSID, subagentID string) {
 	if hostID == "" || parentSID == "" || childSID == "" || parentSID == childSID {
 		return
 	}
-	h.mu.Lock()
 	next := make(map[string]string, guestChildCap)
 	if cur := h.guestChildren.Load(); cur != nil {
 		for k, v := range *cur {
@@ -131,7 +137,6 @@ func (h *Hub) noteGuestChild(hostID, parentSID, childSID, subagentID string) {
 		h.guestChildKeys = append([]string(nil), h.guestChildKeys[over:]...)
 	}
 	h.guestChildren.Store(&next)
-	h.mu.Unlock()
 }
 
 // guestParentOf returns the parent session recorded for (host, session), or "".
@@ -261,37 +266,29 @@ func spliceRawEvent(raw, idJSON, nameJSON []byte) json.RawMessage {
 // shallow-parsed, and the FE-bound bytes are spliced once instead of
 // decode-map + re-encode per subscriber.
 //
-// The receiver has already validated that the run is gapless and in order
-// (wire.ValidateEvents), so seqs are used verbatim and nothing here may skip
-// one. Returns false when s is no longer the host's session: its epoch was
-// superseded while the frame was parked, and the events must not be applied to
-// the new epoch's buffer.
-func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage) bool {
+// Decode before taking the commit lock. Recheck ownership under the same
+// lock as attach, then publish the whole batch and its watermark together.
+func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage, next *wire.Receiver) wire.CloseReason {
 	h.mu.Lock()
 	hs := h.hosts[s.hostID]
 	if hs == nil || hs.session != s {
 		h.mu.Unlock()
-		return false
+		return wire.CloseSuperseded
 	}
 	hostName := hs.info.HostName
 	h.mu.Unlock()
 
 	idJSON, _ := json.Marshal(s.hostID)
 	nameJSON, _ := json.Marshal(hostName)
+	events := make([]Event, 0, len(raws))
 	for _, raw := range raws {
-		r := bytes.TrimRight(raw, " \t\r\n")
-		if len(r) < 2 || r[0] != '{' || r[len(r)-1] != '}' {
-			Verbosef("[capri-hub] host %s non-object event skipped", s.hostID)
-			continue
-		}
 		var meta rawEventMeta
-		if err := json.Unmarshal(r, &meta); err != nil {
-			continue
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return wire.CloseUnreadable
 		}
-		wireBytes := spliceRawEvent(r, idJSON, nameJSON)
+		wireBytes := spliceRawEvent(raw, idJSON, nameJSON)
 		if wireBytes == nil {
-			Verbosef("[capri-hub] host %s non-object event skipped", s.hostID)
-			continue
+			return wire.CloseUnreadable
 		}
 		ev := Event{
 			rawWireKey: wireBytes,
@@ -307,28 +304,30 @@ func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage) bool {
 		case "completed", "failed":
 			ev[terminalToolUpdateKey] = true
 		}
-		hs.mu.Lock()
-		if hs.epoch.Load() != s.epoch {
-			hs.mu.Unlock()
-			return false
-		}
+		events = append(events, ev)
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.hosts[s.hostID] != hs || hs.session != s {
+		return wire.CloseSuperseded
+	}
+	hs.mu.Lock()
+	for _, ev := range events {
 		hs.bufferEventLocked(s.hostID, ev)
-		hs.mu.Unlock()
-		// 子代理派发：记下子会话归属，访客才能顺着白名单父会话读到这条
-		// 时间线（见 noteGuestChild）。同一事件既带顶层 sessionId（父）也带
-		// update 里的 child_session_id（子）。放在入环/扇出之前：该事件本身
-		// 是父会话的（白名单直接放行），但紧跟着到达的子会话事件要能命中。
-		if meta.Type == "subagent_spawned" {
-			h.noteSpawnFromRaw(s.hostID, r)
+	}
+	hs.mu.Unlock()
+	for i, ev := range events {
+		if ev["type"] == "subagent_spawned" {
+			h.noteSpawnFromRaw(s.hostID, raws[i])
 		}
-		// The epoch gate above is released before the enqueue, so an attach
-		// may install a new epoch right here. Tagging the item with the epoch
-		// it was gated on lets the drain drop it instead of delivering a
-		// retired-epoch seq behind the new epoch's reset. Dropping it is safe:
-		// the FE rebuilds from host history.
 		hs.enqueueFanout(h, s.hostID, ev, s.epoch)
 	}
-	return true
+	s.proto.mu.Lock()
+	s.proto.up = next
+	hs.upAcked.Store(next.Acked())
+	s.proto.mu.Unlock()
+	return 0
 }
 
 // LastSeq returns the delivery watermark for hostID: the highest N for which

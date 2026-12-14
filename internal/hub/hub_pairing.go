@@ -157,6 +157,7 @@ func (h *Hub) PairAs(ownerID, code, hostID, hostName string, port ...int) (strin
 			info.Port = listenPort
 		}
 		h.hosts[actualID] = &hostState{info: info, ownerID: ownerID}
+		h.refreshOwnerLocked(ownerID)
 	}
 	token := randomToken()
 	h.tokens[token] = actualID
@@ -313,10 +314,10 @@ func (h *Hub) Unpair(hostID string) error {
 	hs.evBuf = nil
 	hs.evBufBytes = 0
 	hs.mu.Unlock()
+	h.dropSubscribersForHost(hostID)
+	h.refreshOwnerLocked(hostOwnerOrDefault(hs.ownerID))
 	h.broadcast(hostsChanged())
 	h.mu.Unlock()
-
-	h.dropSubscribersForHost(hostID)
 	h.persistNow()
 	log.Printf("[capri-hub] host unpaired: %s", hostID)
 	return nil

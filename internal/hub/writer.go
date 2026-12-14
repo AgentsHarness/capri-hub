@@ -13,11 +13,6 @@ import (
 )
 
 const (
-	// retransmitBatch and retransmitBatchBytes bound one RTO replay. A lost
-	// frame is repaired by resending the oldest unacked window, not by
-	// replaying everything in flight.
-	retransmitBatch      = 8
-	retransmitBatchBytes = 1 << 20
 	// minDownCompressSize is the flate floor: below it the stream header
 	// costs more than the compression saves.
 	minDownCompressSize = 256
@@ -37,12 +32,7 @@ type writer struct {
 	tr      Transport
 	deflate bool
 
-	wake         chan struct{}
-	retransmitCh chan struct{}
-	// audienceCh wakes the writer for the pending absolute audience snapshot.
-	// The snapshot itself lives in one latest-wins slot, not a queue: a burst
-	// of viewer changes leaves only the newest frame to write.
-	audienceCh chan struct{}
+	wake       chan struct{}
 	audienceMu sync.Mutex
 	audience   []byte
 	progress   chan struct{}
@@ -54,43 +44,32 @@ type writer struct {
 	// reply, and losing it would fail a live link or a healthy peer's probe.
 	controlMu sync.Mutex
 	controlQ  [][]byte
+	heartbeat bool
 
-	written uint64 // owned by the writer goroutine
+	written atomic.Uint64
 	frameID uint32 // owned by the writer goroutine
 }
 
 func newWriter(s *session, tr Transport, deflate bool) *writer {
-	return &writer{
-		s:            s,
-		tr:           tr,
-		deflate:      deflate,
-		wake:         make(chan struct{}, 1),
-		retransmitCh: make(chan struct{}, 1),
-		audienceCh:   make(chan struct{}, 1),
-		progress:     make(chan struct{}, 1),
-		written:      s.proto.downAcked(),
+	w := &writer{
+		s:        s,
+		tr:       tr,
+		deflate:  deflate,
+		wake:     make(chan struct{}, 1),
+		progress: make(chan struct{}, 1),
 	}
+	w.written.Store(s.proto.downAcked())
+	return w
 }
 
 func (w *writer) start() { go w.run() }
 
-// Busy reports whether a write is in progress. The session skips an RTO replay
-// while it is, because the writer is already moving the frame that replay
-// would duplicate.
 func (w *writer) Busy() bool { return w.busy.Load() }
 
 // kick wakes the writer to pick up newly appended reliable frames.
 func (w *writer) kick() {
 	select {
 	case w.wake <- struct{}{}:
-	default:
-	}
-}
-
-// retransmit asks the writer to replay the oldest unacked batch.
-func (w *writer) retransmit() {
-	select {
-	case w.retransmitCh <- struct{}{}:
 	default:
 	}
 }
@@ -102,10 +81,7 @@ func (w *writer) postAudience(payload []byte) {
 	w.audienceMu.Lock()
 	w.audience = payload
 	w.audienceMu.Unlock()
-	select {
-	case w.audienceCh <- struct{}{}:
-	default:
-	}
+	w.kick()
 }
 
 // takeAudience returns the pending snapshot, if any.
@@ -117,57 +93,36 @@ func (w *writer) takeAudience() ([]byte, bool) {
 	return p, p != nil
 }
 
-// controlQueueDepth bounds queued control frames. In steady state the queue
-// holds at most one heartbeat, and probes are rare; the bound only matters for
-// a long run of host probes nobody drains.
-const controlQueueDepth = 16
-
-// postControl enqueues one control frame. Consecutive plain heartbeats
-// coalesce (only the newest snapshot matters); probes and probeAcks are always
-// kept because a specific peer is waiting for that nonce.
-func (w *writer) postControl(payload []byte) {
+func (w *writer) postHeartbeat() {
 	w.controlMu.Lock()
-	if n := len(w.controlQ); n > 0 && isPlainHeartbeat(payload) && isPlainHeartbeat(w.controlQ[n-1]) {
-		w.controlQ[n-1] = payload
-	} else {
-		w.controlQ = append(w.controlQ, payload)
-		if len(w.controlQ) > controlQueueDepth {
-			w.dropOldestPlainLocked()
-		}
-	}
+	w.heartbeat = true
 	w.controlMu.Unlock()
 	w.kick()
 }
 
-// dropOldestPlainLocked removes one plain heartbeat from the queue; if every
-// queued frame carries a probe, the oldest is dropped as a last resort so the
-// queue stays bounded.
-func (w *writer) dropOldestPlainLocked() {
-	for i, p := range w.controlQ {
-		if isPlainHeartbeat(p) {
-			w.controlQ = append(w.controlQ[:i], w.controlQ[i+1:]...)
-			return
-		}
+// Probes carry individual nonces, so only ordinary heartbeats coalesce.
+func (w *writer) postControl(payload []byte) {
+	w.controlMu.Lock()
+	if len(w.controlQ) >= 16 {
+		w.controlMu.Unlock()
+		w.s.requestStop(wire.CloseOverflow)
+		return
 	}
-	w.controlQ = w.controlQ[1:]
+	w.controlQ = append(w.controlQ, payload)
+	w.controlMu.Unlock()
+	w.kick()
 }
 
-// isPlainHeartbeat reports whether an encoded hb carries neither a probe nor
-// a probeAck. The JSON keys are distinct, so a substring test is exact.
-func isPlainHeartbeat(payload []byte) bool {
-	return !bytes.Contains(payload, []byte(`"probe"`)) &&
-		!bytes.Contains(payload, []byte(`"probeAck"`))
-}
-
-// controlLen reports how many control frames are waiting.
 func (w *writer) controlLen() int {
 	w.controlMu.Lock()
 	defer w.controlMu.Unlock()
-	return len(w.controlQ)
+	n := len(w.controlQ)
+	if w.heartbeat {
+		n++
+	}
+	return n
 }
 
-// noteProgress tells the session that bytes moved, so it restarts the RTO
-// instead of replaying a frame that just left.
 func (w *writer) noteProgress() {
 	select {
 	case w.progress <- struct{}{}:
@@ -196,8 +151,8 @@ func (w *writer) run() {
 			}
 			continue
 		}
-		if entries := w.s.proto.entriesAfter(w.written); len(entries) > 0 {
-			if err := w.writeEntries(entries); err != nil {
+		if entry, ok := w.s.proto.nextEntry(w.written.Load()); ok {
+			if err := w.writeReliable(entry); err != nil {
 				w.fail(err)
 				return
 			}
@@ -207,33 +162,46 @@ func (w *writer) run() {
 		case <-w.s.stop:
 			return
 		case <-w.wake:
-		case <-w.retransmitCh:
-			if err := w.replay(); err != nil {
-				w.fail(err)
-				return
-			}
-		case <-w.audienceCh:
 		}
 	}
 }
 
 func (w *writer) takeControl() ([]byte, bool) {
 	w.controlMu.Lock()
-	defer w.controlMu.Unlock()
-	if len(w.controlQ) == 0 {
+	if len(w.controlQ) > 0 {
+		c := w.controlQ[0]
+		w.controlQ = w.controlQ[1:]
+		w.controlMu.Unlock()
+		return c, true
+	}
+	due := w.heartbeat
+	w.heartbeat = false
+	w.controlMu.Unlock()
+	if !due {
 		return nil, false
 	}
-	c := w.controlQ[0]
-	w.controlQ = w.controlQ[1:]
-	return c, true
+	s := w.s
+	f, err := wire.NewHeartbeat(s.proto.upAcked(), s.h.heartbeatStatus(s.hostID))
+	if err != nil {
+		s.requestStop(wire.CloseProtocol)
+		return nil, false
+	}
+	acks, more := s.takeRelayChanges()
+	f.RelayAcks = acks
+	if more {
+		w.postHeartbeat()
+	}
+	payload, err := wire.Encode(f)
+	if err != nil || len(payload) > wire.UnitSize {
+		s.requestStop(wire.CloseOverflow)
+		return nil, false
+	}
+	return payload, true
 }
 
 func (w *writer) writeControl(payload []byte) error {
 	w.busy.Store(true)
 	defer w.busy.Store(false)
-	// Control frames deliberately do not signal progress: heartbeats are
-	// written on their own clock, and resetting the RTO on them would push
-	// retransmission past every keepalive tick.
 	return w.tr.Send(payload)
 }
 
@@ -245,46 +213,18 @@ func (w *writer) writeAudience(payload []byte) error {
 	return w.writeFrame(payload)
 }
 
-func (w *writer) writeEntries(entries []wire.Entry) error {
-	for _, e := range entries {
-		if w.s.stopped() {
-			return errWriterStopped
-		}
-		// A control frame posted between two reliable frames goes first.
-		if c, ok := w.takeControl(); ok {
-			if err := w.writeControl(c); err != nil {
-				return err
-			}
-		}
-		if err := w.writeReliable(e); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (w *writer) writeReliable(e wire.Entry) error {
+	if w.s.stopped() {
+		return errWriterStopped
+	}
 	w.busy.Store(true)
 	defer w.busy.Store(false)
 	if err := w.writeFrame(e.Payload); err != nil {
 		return err
 	}
-	if e.Seq > w.written {
-		w.written = e.Seq
-	}
+	w.written.Store(e.Seq)
 	w.noteProgress()
 	return nil
-}
-
-// replay resends the oldest unacked batch. Entries at or below written keep
-// their place in the log; entries above it were never written by this writer
-// and advance the watermark as usual.
-func (w *writer) replay() error {
-	entries := w.s.proto.oldestUnacked(retransmitBatch, retransmitBatchBytes)
-	if len(entries) == 0 {
-		return nil
-	}
-	return w.writeEntries(entries)
 }
 
 // writeFrame sends one logical frame: a small uncompressed frame as a single

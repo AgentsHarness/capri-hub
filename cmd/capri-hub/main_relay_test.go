@@ -18,6 +18,20 @@ import (
 	"github.com/coder/websocket"
 )
 
+func TestHandleRelayOfflineDeliveryCode(t *testing.T) {
+	h := hub.NewWithDir("")
+	code, _ := h.PairingCode()
+	if _, err := h.Pair(code, "h1", "H1"); err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	handleRelay(h).ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/prompt?host=h1", strings.NewReader(`{}`)))
+	var body struct{ Code string }
+	if rr.Code != 503 || json.Unmarshal(rr.Body.Bytes(), &body) != nil || body.Code != "not_delivered" {
+		t.Fatalf("offline relay = %d %s", rr.Code, rr.Body)
+	}
+}
+
 // TestHandleRelayRejectsOversizeBody: a relay body over the 5MB cap must
 // be rejected with 413, not silently truncated and forwarded to the host
 // as broken JSON.
