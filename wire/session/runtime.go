@@ -30,7 +30,8 @@ const (
 // Version 4 covers sessionInfo, sessionStats, contextUsage, sessionUsage and
 // provider billing. Billing always requires an explicit opt-in.
 // Version 5 covers the independent branch, rewind and worktreeResume keys.
-const CapabilityVersion = 5
+// Version 6 covers busy prompt behavior, queue ownership and each queue action.
+const CapabilityVersion = 6
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.

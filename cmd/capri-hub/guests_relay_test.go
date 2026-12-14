@@ -674,3 +674,28 @@ func TestMetricsCapabilitiesAndGuestLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueRelayAndGuestBoundary(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, path := range []string{"/api/status", "/api/runtimes"} {
+		f.host1.respond(path, map[string]any{"runtimes": []any{map[string]any{"id": "custom", "capabilityVersion": 6, "capabilities": map[string]bool{"hostQueue": true, "followUp": true, "steer": false, "queueEditLock": false}}}})
+		_, data := f.do(t, f.admin, http.MethodGet, path+"?host=h1", nil)
+		row := data["runtimes"].([]any)[0].(map[string]any)
+		caps := row["capabilities"].(map[string]any)
+		if row["capabilityVersion"] != 6.0 || caps["hostQueue"] != true || caps["followUp"] != true || caps["steer"] != false || caps["queueEditLock"] != false {
+			t.Fatal(row)
+		}
+	}
+	for _, path := range []string{"queue/status", "queue/edit", "queue/reorder", "queue/remove", "queue/clear", "queue/interject", "queue/hold-edit", "queue/release-edit", "interject"} {
+		body := map[string]any{"sessionId": "s1", "id": "opaque/&", "expectedVersion": 2}
+		url := "/api/" + path + "?host=h1"
+		_, data := f.do(t, f.admin, http.MethodPost, url, body)
+		sent := data["echo"].(map[string]any)["body"].(map[string]any)
+		if sent["id"] != body["id"] || sent["sessionId"] != "s1" || sent["expectedVersion"] != 2.0 {
+			t.Fatal(sent)
+		}
+		if res, _ := f.do(t, f.guest.Token, http.MethodPost, url, body); res.StatusCode != http.StatusForbidden {
+			t.Fatal(path, res.StatusCode)
+		}
+	}
+}
