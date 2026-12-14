@@ -29,7 +29,8 @@ const (
 // Version 3 makes commands and grokExtensions authoritative independently.
 // Version 4 covers sessionInfo, sessionStats, contextUsage, sessionUsage and
 // provider billing. Billing always requires an explicit opt-in.
-const CapabilityVersion = 4
+// Version 5 covers the independent branch, rewind and worktreeResume keys.
+const CapabilityVersion = 5
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.

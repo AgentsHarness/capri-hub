@@ -579,6 +579,31 @@ func TestGuestWorkspaceDenied(t *testing.T) {
 	}
 }
 
+func TestBranchRelayAndGuestBoundary(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, path := range []string{"/api/status", "/api/runtimes"} {
+		f.host1.respond(path, map[string]any{"runtimes": []any{map[string]any{"id": "custom", "capabilityVersion": 5, "capabilities": map[string]bool{"fork": false, "branchTree": true, "rewindFiles": true}}}})
+		_, data := f.do(t, f.admin, http.MethodGet, path+"?host=h1", nil)
+		row := data["runtimes"].([]any)[0].(map[string]any)
+		caps := row["capabilities"].(map[string]any)
+		if row["capabilityVersion"] != 5.0 || caps["fork"] != false || caps["branchTree"] != true || caps["rewindFiles"] != true {
+			t.Fatal(row)
+		}
+	}
+	for _, path := range []string{"session/branch", "session/rewind", "session-fork", "rewind-points", "rewind-execute", "git/worktree/resume-session"} {
+		body := map[string]any{"sessionId": "s1", "runtimeId": "custom", "entryId": "opaque/&", "cwd": "/w1"}
+		url := "/api/" + path + "?host=h1"
+		_, data := f.do(t, f.admin, http.MethodPost, url, body)
+		sent := data["echo"].(map[string]any)["body"].(map[string]any)
+		if sent["entryId"] != body["entryId"] || sent["sessionId"] != "s1" {
+			t.Fatal(sent)
+		}
+		if res, _ := f.do(t, f.guest.Token, http.MethodPost, url, body); res.StatusCode != http.StatusForbidden {
+			t.Fatal(path, res.StatusCode)
+		}
+	}
+}
+
 func TestCommandRelayAndGuestBoundary(t *testing.T) {
 	f := newGuestFixture(t)
 	for _, path := range []string{"/api/status", "/api/runtimes"} {
