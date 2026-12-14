@@ -130,9 +130,14 @@ type FSCaps struct {
 }
 
 type PendingReq struct {
-	RequestID string         `json:"requestId"`
-	Method    string         `json:"method"`
-	Params    map[string]any `json:"params,omitempty"`
+	InteractionKind string `json:"interactionKind,omitempty"`
+	// PermissionMeta selects the dedicated permission-response contract.
+	PermissionMeta bool `json:"permissionMeta,omitempty"`
+	// Unix milliseconds. Zero on a typed request means no Host deadline.
+	DeadlineAt int64          `json:"deadlineAt,omitempty"`
+	RequestID  string         `json:"requestId"`
+	Method     string         `json:"method"`
+	Params     map[string]any `json:"params,omitempty"`
 	// SessionID: owning session (multi-session clients filter pending on
 	// switch/resume; absent on very old hosts).
 	SessionID string `json:"sessionId,omitempty"`
@@ -142,6 +147,17 @@ type PendingReq struct {
 	// ask_user_question (and permission) budget from ONE origin instead of
 	// from whenever it happened to first see the request.
 	ReceivedAt int64 `json:"receivedAt,omitempty"`
+}
+
+// Event preserves the same identity, timing and payload as the snapshot.
+func (r PendingReq) Event() Event {
+	e := Event{"type": "client_request", "sessionId": r.SessionID, "requestId": r.RequestID,
+		"method": r.Method, "params": r.Params, "receivedAt": r.ReceivedAt,
+		"interactionKind": r.InteractionKind, "deadlineAt": r.DeadlineAt}
+	if r.PermissionMeta {
+		e["permissionMeta"] = true
+	}
+	return e
 }
 
 type ListSessionsOpts struct {

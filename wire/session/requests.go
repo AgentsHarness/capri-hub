@@ -83,9 +83,11 @@ type CancelRequest struct {
 }
 
 type ClientResponse struct {
-	RequestID string         `json:"requestId"`
-	Result    map[string]any `json:"result"`
-	Error     string         `json:"error"`
+	SessionID  string         `json:"sessionId,omitempty"`
+	ReceivedAt int64          `json:"receivedAt,omitempty"`
+	RequestID  string         `json:"requestId"`
+	Result     map[string]any `json:"result"`
+	Error      string         `json:"error"`
 }
 
 type SetModelRequest struct {

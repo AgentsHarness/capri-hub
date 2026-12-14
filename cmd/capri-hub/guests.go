@@ -313,6 +313,7 @@ func helloHosts(h *hub.Hub, ident identity) []hub.HostInfo {
 	out := make([]hub.HostInfo, 0, len(allowed))
 	for _, hi := range all {
 		if allowed[hi.HostID] {
+			hi.PendingCount, hi.Busy = 0, false
 			out = append(out, hi)
 		}
 	}
@@ -449,16 +450,7 @@ func handleHosts(h *hub.Hub) http.HandlerFunc {
 			writeJSON(w, 200, payload)
 			return
 		}
-		allowed := map[string]bool{}
-		for _, s := range id.Sessions {
-			allowed[s.HostID] = true
-		}
-		hosts := make([]hub.HostInfo, 0, len(allowed))
-		for _, hi := range h.ListHosts() {
-			if allowed[hi.HostID] {
-				hosts = append(hosts, hi)
-			}
-		}
+		hosts := helloHosts(h, id)
 		// Deterministic order even when the registry is empty for a
 		// whitelisted host: sort by id for stable FE rendering.
 		sort.SliceStable(hosts, func(i, j int) bool { return hosts[i].HostID < hosts[j].HostID })

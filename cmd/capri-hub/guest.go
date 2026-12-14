@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // guestRelayPaths is the read-only surface a guest token may relay. Every
@@ -71,19 +72,7 @@ var guestSessionPaths = map[string]bool{
 var guestStatusAllowlist = []string{
 	"ready", "busy", "booting", "sessionId", "cwd", "hostId", "hostName",
 	"homeDir", "models", "modes", "configOptions", "agentStartedAt",
-	"permissionMode", "error", "bootError", "sessionMeta",
-}
-
-// guestPendingKinds maps a pending client-request method to the coarse kind a
-// guest is allowed to see. A guest never learns the request's method, params,
-// or id — only that the session it is watching is blocked on something.
-var guestPendingKinds = map[string]string{
-	"session/request_permission": "permission",
-	"x.ai/ask_user_question":     "question",
-	"x.ai/exit_plan_mode":        "plan",
-	"x.ai/folder_trust/request":  "folder_trust",
-	"x.ai/diff_review":           "diff_review",
-	"x.ai/mcp/elicit":            "mcp_elicit",
+	"permissionMode",
 }
 
 // deriveGuestPending summarizes one session's pending client requests for the
@@ -93,6 +82,8 @@ var guestPendingKinds = map[string]string{
 // guest should know the session is stuck, just not what on.
 func deriveGuestPending(reqs []any, sessionID string) (kind string, count int, receivedAt int64) {
 	oldest := int64(0)
+	now := time.Now().UnixMilli()
+	seen := map[string]bool{}
 	for _, raw := range reqs {
 		req, ok := raw.(map[string]any)
 		if !ok {
@@ -101,16 +92,30 @@ func deriveGuestPending(reqs []any, sessionID string) (kind string, count int, r
 		if sid, _ := req["sessionId"].(string); sid != sessionID {
 			continue
 		}
+		params, _ := req["params"].(map[string]any)
+		deadline, ok := req["deadlineAt"].(float64)
+		if !ok {
+			deadline, _ = params["deadlineAt"].(float64)
+		}
+		if deadline > 0 && int64(deadline) <= now {
+			continue
+		}
+		if id, _ := req["requestId"].(string); id != "" {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+		}
 		count++
 		switch at := req["receivedAt"].(type) {
 		case float64:
 			if oldest == 0 || int64(at) < oldest {
 				oldest = int64(at)
-				kind = guestPendingKind(req)
+				kind = hub.GuestInteractionKind(req)
 			}
 		default:
 			if kind == "" {
-				kind = guestPendingKind(req)
+				kind = hub.GuestInteractionKind(req)
 			}
 		}
 	}
@@ -118,17 +123,6 @@ func deriveGuestPending(reqs []any, sessionID string) (kind string, count int, r
 		kind = "other"
 	}
 	return kind, count, oldest
-}
-
-func guestPendingKind(req map[string]any) string {
-	if params, ok := req["params"].(map[string]any); ok && params["interactionKind"] == "permission" {
-		return "permission"
-	}
-	method, _ := req["method"].(string)
-	if k, ok := guestPendingKinds[method]; ok {
-		return k
-	}
-	return "other"
 }
 
 // enforceGuestRelay checks the guest whitelist and rewrites the request body
@@ -159,6 +153,14 @@ func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []b
 	}
 	requested, _ := obj["sessionId"].(string)
 	switch path {
+	case capri.UpdatesPath:
+		history := map[string]any{"sessionId": requested}
+		for _, k := range []string{"offset", "limit", "turnIndex", "detail"} {
+			if v, ok := obj[k]; ok {
+				history[k] = v
+			}
+		}
+		obj = history
 	case capri.GitInfoPath, capri.StatsPath, capri.InfoPath, capri.DetailsPath, capri.UsagePath:
 		// Build a fresh target. A case variant of cwd/sessionId could otherwise
 		// override the pinned value when decoded into a Go struct.
@@ -229,6 +231,8 @@ func redactGuestStatus(ident identity, hostID, wanted string, body []byte) []byt
 		out["sessionId"] = wanted
 		if _, cwd := ident.sessionFor(hostID, wanted); cwd != "" {
 			out["cwd"] = cwd
+		} else if sid != wanted {
+			delete(out, "cwd")
 		}
 	case hub.GuestAllowsSession(g, hostID, sid):
 		// The host's own active session is whitelisted — keep the live cwd.
@@ -250,7 +254,7 @@ func redactGuestStatus(ident identity, hostID, wanted string, body []byte) []byt
 	// OR, which says nothing about the session this guest is watching. Report
 	// that one session's busy/awaiting plus a countdown for whatever it is
 	// blocked on — no request ids, methods, or params cross the wire.
-	pending, _ := raw["pendingRequests"].([]any)
+	pending, hasSnapshot := raw["pendingRequests"].([]any)
 	if sid, _ := out["sessionId"].(string); sid != "" {
 		// The roster describes every live session. A session it does not name
 		// is idle, whatever the host-wide busy flag says (that flag describes
@@ -271,7 +275,7 @@ func redactGuestStatus(ident identity, hostID, wanted string, body []byte) []byt
 			break
 		}
 		kind, count, receivedAt := deriveGuestPending(pending, sid)
-		blocked := awaiting || kind != ""
+		blocked := kind != "" || !hasSnapshot && awaiting
 		state := "idle"
 		switch {
 		case blocked:
@@ -391,7 +395,18 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 			status = 502
 		}
 		respBody := resp.Body
-		if ident.isGuest() && status >= 200 && status < 300 {
+		if ident.isGuest() {
+			guest, ok := h.GuestByID(ident.TokenID)
+			target := relayedSessionID(body)
+			if !ok || !guest.Active(time.Now()) || !guestIdentity(guest).allowsHost(h, hostID) || guestSessionPaths[r.URL.Path] && !hub.GuestAllowsSession(guest, hostID, target) && !h.GuestChildAllowed(guest, hostID, target) {
+				writeJSON(w, 403, map[string]bool{"ok": false})
+				return
+			}
+			ident = guestIdentity(guest)
+			if status < 200 || status >= 300 {
+				writeJSON(w, status, map[string]bool{"ok": false})
+				return
+			}
 			switch r.URL.Path {
 			case capri.GitInfoPath:
 				var info struct {
@@ -413,6 +428,11 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 				// 重启）派出的子代理，subagent_spawned 事件没经过本进程，
 				// 这里从父会话的 updates.jsonl 里补回来。回退用的父会话取
 				// 改写后的请求体（那是 host 实际读的那条会话）。
+				respBody, err = hub.GuestHistory(respBody)
+				if err != nil {
+					writeJSON(w, 502, map[string]bool{"ok": false})
+					return
+				}
 				h.NoteHistoryChildren(hostID, relayedSessionID(body), respBody)
 			case "/api/subagent/list-running":
 				// 注册表同样带父子关系，且不受历史分页影响。

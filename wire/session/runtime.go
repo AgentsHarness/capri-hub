@@ -13,6 +13,7 @@ const (
 	FollowUp             = "followUp"
 	InteractiveQuestions = "interactiveQuestions"
 	Permissions          = "permissions"
+	ClientResponseCap    = "clientResponse"
 	SessionInfo          = "sessionInfo"
 	SessionStats         = "sessionStats"
 	SessionUsage         = "sessionUsage"
@@ -31,7 +32,9 @@ const (
 // provider billing. Billing always requires an explicit opt-in.
 // Version 5 covers the independent branch, rewind and worktreeResume keys.
 // Version 6 covers busy prompt behavior, queue ownership and each queue action.
-const CapabilityVersion = 6
+// Version 7 covers scoped interaction responses, independently of whether
+// a runtime installs a tool-approval policy or offers a permission mode.
+const CapabilityVersion = 7
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.

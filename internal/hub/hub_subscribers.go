@@ -340,7 +340,8 @@ func (s *feSubscriber) watchesEvent(ev Event) bool {
 	if s.role != "guest" {
 		return true
 	}
-	if ev["type"] == "commands_update" {
+	switch ev["type"] {
+	case "commands_update", "queue_changed", "session_updates_chunk", "hello", "sessions_changed":
 		return false
 	}
 	sid := eventSessionID(ev)
@@ -435,6 +436,12 @@ func criticalEvent(ev Event) bool {
 // (and, before the per-host queue, the host read loop itself). Drop
 // accounting and resync escalation live in noteDrop.
 func (s *feSubscriber) deliver(ev Event) {
+	if s.role == "guest" {
+		ev = guestProjection(ev)
+		if ev == nil {
+			return
+		}
+	}
 	s.enqueue(ev, criticalEvent(ev))
 }
 
