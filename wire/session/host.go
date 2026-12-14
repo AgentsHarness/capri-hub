@@ -22,8 +22,9 @@ type SessionConfig struct {
 
 // Status is a snapshot for GET /api/status and SSE hello.
 type Status struct {
-	Runtimes         []RuntimeInfo `json:"runtimes,omitempty"`
-	DefaultRuntimeID string        `json:"defaultRuntimeId,omitempty"`
+	Workspace        *WorkspaceCapabilities `json:"workspace,omitempty"`
+	Runtimes         []RuntimeInfo          `json:"runtimes,omitempty"`
+	DefaultRuntimeID string                 `json:"defaultRuntimeId,omitempty"`
 	// Ready means at least one runtime is usable. Lazy drivers can be ready
 	// before the first session starts a process.
 	Ready     bool   `json:"ready"`
