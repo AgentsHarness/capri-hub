@@ -34,7 +34,8 @@ const (
 // Version 6 covers busy prompt behavior, queue ownership and each queue action.
 // Version 7 covers scoped interaction responses, independently of whether
 // a runtime installs a tool-approval policy or offers a permission mode.
-const CapabilityVersion = 7
+// Version 8 independently negotiates activity sources and controls.
+const CapabilityVersion = 8
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.

@@ -235,7 +235,7 @@ func TestViewingExpandsSubagentChild(t *testing.T) {
 	}
 	defer unsub()
 	h.SetSubscriberViewing(ch, "parent")
-	h.noteGuestChild("h1", "parent", "child", "sub-1")
+	h.NoteGuestChild("h1", "parent", "child")
 
 	v, _, _ := testViewing(h, "h1")
 	got := map[string]bool{}

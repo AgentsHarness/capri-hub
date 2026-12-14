@@ -1,0 +1,90 @@
+package session
+
+const (
+	ActivityPath       = "/api/session/activity"
+	TaskList           = "taskList"
+	SubagentList       = "subagentList"
+	TaskProbe          = "taskProbe"
+	TaskOutput         = "taskOutput"
+	TaskKill           = "taskKill"
+	TerminalBackground = "terminalBackground"
+	SubagentCancel     = "subagentCancel"
+	SubagentMessage    = "subagentMessage"
+)
+
+type ActivityRequest struct {
+	Target
+	RuntimeID  string `json:"runtimeId,omitempty"`
+	TaskID     string `json:"taskId,omitempty"`
+	TerminalID string `json:"terminalId,omitempty"`
+	SubagentID string `json:"subagentId,omitempty"`
+	Source     string `json:"source,omitempty"`
+}
+
+// Only an ok, complete pair of registry and probe can attribute detached
+// tasks. A missing detached list is unknown. An empty array clears the hint.
+type Activity struct {
+	SessionID string                           `json:"sessionId"`
+	RuntimeID string                           `json:"runtimeId"`
+	Tasks     ActivitySource[ActivityTask]     `json:"tasks"`
+	Subagents ActivitySource[ActivitySubagent] `json:"subagents"`
+	Probe     ActivitySource[ActivityProcess]  `json:"probe"`
+	Detached  *[]ActivityProcess               `json:"detached,omitempty"`
+}
+
+type ActivitySource[T any] struct {
+	State    string `json:"state"` // ok, unsupported, failed
+	At       int64  `json:"at"`    // Unix milliseconds at completion
+	Complete bool   `json:"complete"`
+	Reason   string `json:"reason,omitempty"` // timeout or unavailable
+	Items    []T    `json:"items"`
+}
+
+type ActivityTask struct {
+	TaskID      string `json:"taskId"`
+	SessionID   string `json:"sessionId"`
+	Command     string `json:"command,omitempty"`
+	Description string `json:"description,omitempty"`
+	Running     bool   `json:"running"`
+	Failed      bool   `json:"failed,omitempty"`
+}
+
+type ActivityProcess struct {
+	TaskID             string `json:"taskId"`
+	Command            string `json:"command,omitempty"`
+	Description        string `json:"description,omitempty"`
+	MonitorDescription string `json:"monitorDescription,omitempty"`
+	PID                int    `json:"pid,omitempty"`
+}
+
+type ActivitySubagent struct {
+	SubagentID          string   `json:"subagentId"`
+	ParentSessionID     string   `json:"parentSessionId"`
+	ChildSessionID      string   `json:"childSessionId,omitempty"`
+	SubagentType        string   `json:"subagentType,omitempty"`
+	Description         string   `json:"description,omitempty"`
+	StartedAtEpochMs    int64    `json:"startedAtEpochMs,omitempty"`
+	DurationMs          *int64   `json:"durationMs,omitempty"`
+	TurnCount           *int     `json:"turnCount,omitempty"`
+	ToolCallCount       *int     `json:"toolCallCount,omitempty"`
+	TokensUsed          *int     `json:"tokensUsed,omitempty"`
+	ContextWindowTokens *int     `json:"contextWindowTokens,omitempty"`
+	ContextUsagePct     *float64 `json:"contextUsagePct,omitempty"`
+	ToolsUsed           []string `json:"toolsUsed,omitempty"`
+	ErrorCount          *int     `json:"errorCount,omitempty"`
+}
+
+type TaskLog struct {
+	TaskID      string `json:"taskId"`
+	Command     string `json:"command,omitempty"`
+	Description string `json:"description,omitempty"`
+	OutputFile  string `json:"outputFile,omitempty"`
+	Output      string `json:"output,omitempty"`
+	Completed   bool   `json:"completed,omitempty"`
+	Running     bool   `json:"running,omitempty"`
+	// PID of the process holding the log open — set only while Running
+	// and only when lsof is available (see probeOpenLogs).
+	PID       int  `json:"pid,omitempty"`
+	Failed    bool `json:"failed,omitempty"`
+	Truncated bool `json:"truncated,omitempty"`
+}

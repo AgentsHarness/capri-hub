@@ -22,6 +22,7 @@ import (
 // whitelist) happens for the session-scoped subset below.
 var guestRelayPaths = map[string]bool{
 	capri.UpdatesPath:            true,
+	capri.ActivityPath:           true,
 	"/api/session-running-tasks": true,
 	capri.StatsPath:              true,
 	"/api/session-plan":          true,
@@ -29,7 +30,7 @@ var guestRelayPaths = map[string]bool{
 	capri.DetailsPath:            true,
 	capri.UsagePath:              true,
 	capri.GitInfoPath:            true,
-	"/api/subagent/get":          true,
+
 	"/api/subagent/list-running": true,
 	"/api/task-list":             true,
 	"/api/task-output":           true,
@@ -41,6 +42,7 @@ var guestRelayPaths = map[string]bool{
 // hand-crafted request cannot read another session.
 var guestCwdPaths = map[string]bool{
 	capri.UpdatesPath:            true,
+	capri.ActivityPath:           true,
 	"/api/session-running-tasks": true,
 	capri.StatsPath:              true,
 	"/api/session-plan":          true,
@@ -52,6 +54,7 @@ var guestCwdPaths = map[string]bool{
 // guestSessionPaths are those whose body carries sessionId at the top level.
 var guestSessionPaths = map[string]bool{
 	capri.UpdatesPath:            true,
+	capri.ActivityPath:           true,
 	"/api/session-running-tasks": true,
 	capri.StatsPath:              true,
 	"/api/session-plan":          true,
@@ -153,7 +156,26 @@ func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []b
 	}
 	requested, _ := obj["sessionId"].(string)
 	switch path {
+	case capri.ActivityPath, "/api/task-list", "/api/subagent/list-running", "/api/session-running-tasks", "/api/task-output":
+		if requested == "" && path != capri.ActivityPath {
+			requested, _ = ident.sessionFor(hostID, "")
+		}
+		if !hub.GuestAllowsSession(ident.asGuestToken(), hostID, requested) {
+			return nil, false
+		}
+		target := map[string]any{"sessionId": requested}
+		if path == "/api/task-output" {
+			if task, _ := obj["taskId"].(string); task != "" {
+				target["taskId"] = task
+			} else {
+				return nil, false
+			}
+		}
+		obj = target
 	case capri.UpdatesPath:
+		if parent, _ := obj["parentSessionId"].(string); parent != "" && (h == nil || !hub.GuestAllowsSession(ident.asGuestToken(), hostID, parent) || h.GuestParentOf(hostID, requested) != parent) {
+			return nil, false
+		}
 		history := map[string]any{"sessionId": requested}
 		for _, k := range []string{"offset", "limit", "turnIndex", "detail"} {
 			if v, ok := obj[k]; ok {
@@ -169,7 +191,7 @@ func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []b
 	// 子代理子会话：保留子会话 id，但 cwd 仍夹到白名单（父会话那条），
 	// 别让访客自带的 cwd 参与 host 的路径拼接。host 找不到 (id, cwd) 时会
 	// 按 id 回落到扫描，子代理真实的 cwd 由它自己解析。
-	if requested != "" && h != nil && h.GuestChildAllowed(ident.asGuestToken(), hostID, requested) {
+	if path == capri.UpdatesPath && requested != "" && h != nil && h.GuestChildAllowed(ident.asGuestToken(), hostID, requested) {
 		if parent, parentCwd := ident.sessionFor(hostID, h.GuestParentOf(hostID, requested)); parent != "" {
 			_, bodyHasCwd := obj["cwd"]
 			if bodyHasCwd || guestCwdPaths[path] {
@@ -187,7 +209,7 @@ func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []b
 		}
 	}
 	sid, cwd := ident.sessionFor(hostID, requested)
-	if sid == "" {
+	if sid == "" || path == "/api/task-output" && cwd == "" {
 		return nil, false
 	}
 	obj["sessionId"] = sid
@@ -260,6 +282,7 @@ func redactGuestStatus(ident identity, hostID, wanted string, body []byte) []byt
 		// is idle, whatever the host-wide busy flag says (that flag describes
 		// the ACTIVE session, which may be someone else's).
 		busy := false
+		runtimeID := ""
 		awaiting := false
 		roster, _ := raw["roster"].([]any)
 		for _, row := range roster {
@@ -270,10 +293,12 @@ func redactGuestStatus(ident identity, hostID, wanted string, body []byte) []byt
 			if id, _ := rr["sessionId"].(string); id != sid {
 				continue
 			}
+			runtimeID, _ = rr["runtimeId"].(string)
 			busy = boolOf(rr["busy"])
 			awaiting = boolOf(rr["awaitingInput"])
 			break
 		}
+		guestActivityCatalog(raw, out, runtimeID)
 		kind, count, receivedAt := deriveGuestPending(pending, sid)
 		blocked := kind != "" || !hasSnapshot && awaiting
 		state := "idle"
@@ -363,6 +388,10 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 			body = b
 		}
 		if ident.isGuest() {
+			if r.Method != http.MethodPost && !(r.Method == http.MethodGet && r.URL.Path == capri.StatusPath) {
+				writeJSON(w, 403, map[string]bool{"ok": false})
+				return
+			}
 			next, ok := enforceGuestRelay(h, ident, hostID, r.URL.Path, body)
 			if !ok {
 				writeJSON(w, 403, map[string]any{"ok": false, "error": "访客无权访问该接口"})
@@ -398,7 +427,7 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 		if ident.isGuest() {
 			guest, ok := h.GuestByID(ident.TokenID)
 			target := relayedSessionID(body)
-			if !ok || !guest.Active(time.Now()) || !guestIdentity(guest).allowsHost(h, hostID) || guestSessionPaths[r.URL.Path] && !hub.GuestAllowsSession(guest, hostID, target) && !h.GuestChildAllowed(guest, hostID, target) {
+			if !ok || !guest.Active(time.Now()) || !guestIdentity(guest).allowsHost(h, hostID) || guestSessionPaths[r.URL.Path] && !hub.GuestAllowsSession(guest, hostID, target) && (r.URL.Path != capri.UpdatesPath || !h.GuestChildAllowed(guest, hostID, target)) {
 				writeJSON(w, 403, map[string]bool{"ok": false})
 				return
 			}
@@ -428,15 +457,20 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 				// 重启）派出的子代理，subagent_spawned 事件没经过本进程，
 				// 这里从父会话的 updates.jsonl 里补回来。回退用的父会话取
 				// 改写后的请求体（那是 host 实际读的那条会话）。
-				respBody, err = hub.GuestHistory(respBody)
+				respBody, err = hub.GuestHistory(respBody, target)
 				if err != nil {
 					writeJSON(w, 502, map[string]bool{"ok": false})
 					return
 				}
 				h.NoteHistoryChildren(hostID, relayedSessionID(body), respBody)
-			case "/api/subagent/list-running":
-				// 注册表同样带父子关系，且不受历史分页影响。
-				h.NoteRunningSubagents(hostID, relayedSessionID(body), respBody)
+			case capri.ActivityPath:
+				respBody, err = guestActivity(h, hostID, target, respBody)
+			case "/api/task-list", "/api/subagent/list-running", "/api/task-output", "/api/session-running-tasks":
+				respBody, err = guestLegacyActivity(h, hostID, target, r.URL.Path, body, respBody)
+			}
+			if err != nil {
+				writeJSON(w, 502, map[string]bool{"ok": false})
+				return
 			}
 		}
 		writeRelayResponse(w, r, status, respBody)

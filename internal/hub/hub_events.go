@@ -56,21 +56,30 @@ type rawEventMeta struct {
 // noteSpawnFromRaw): carrying `update` in rawEventMeta would make every raw
 // event pay a full decode of its payload, including tool outputs.
 type spawnMeta struct {
-	SessionID string `json:"sessionId"`
-	Update    struct {
-		ChildSessionID string `json:"child_session_id"`
-		SubagentID     string `json:"subagent_id"`
-	} `json:"update"`
+	Child    string `json:"child_session_id"`
+	ChildID  string `json:"childSessionId"`
+	Parent   string `json:"parent_session_id"`
+	ParentID string `json:"parentSessionId"`
+	Tag      string `json:"sessionUpdate"`
 }
 
-// noteSpawnFromRaw records the child/parent relation of one raw
-// subagent_spawned frame (see noteGuestChild).
-func (h *Hub) noteSpawnFromRaw(hostID string, raw json.RawMessage) {
-	var m spawnMeta
-	if json.Unmarshal(raw, &m) != nil {
-		return
+func (m spawnMeta) childOf(parent string) string {
+	if parent == "" || m.Parent != "" && m.Parent != parent || m.ParentID != "" && m.ParentID != parent || m.Child != "" && m.ChildID != "" && m.Child != m.ChildID {
+		return ""
 	}
-	h.noteGuestChildLocked(hostID, m.SessionID, m.Update.ChildSessionID, m.Update.SubagentID)
+	if m.Child != "" {
+		return m.Child
+	}
+	return m.ChildID
+}
+func (h *Hub) noteSpawnFromRaw(hostID string, raw json.RawMessage) {
+	var m struct {
+		SessionID string    `json:"sessionId"`
+		Update    spawnMeta `json:"update"`
+	}
+	if json.Unmarshal(raw, &m) == nil {
+		h.noteGuestChildLocked(hostID, m.SessionID, m.Update.childOf(m.SessionID))
+	}
 }
 
 // rawSessionKey carries the shallow-parsed sessionId of a raw event through
@@ -100,36 +109,35 @@ func eventSessionID(ev Event) string {
 // exists so a long-lived hub cannot grow without limit.
 const guestChildCap = 4096
 
-// noteGuestChild records that childSID (and its subagent id, when it differs)
-// belongs to parentSID on hostID.
-func (h *Hub) noteGuestChild(hostID, parentSID, childSID, subagentID string) {
+// Only child session IDs grant transcript access. Provider action IDs may
+// coincide with unrelated sessions and must never be registered as aliases.
+func (h *Hub) NoteGuestChild(hostID, parentSID, childSID string) {
+	if childSID == "" || h.guestParentOf(hostID, childSID) == parentSID {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.noteGuestChildLocked(hostID, parentSID, childSID, subagentID)
+	h.noteGuestChildLocked(hostID, parentSID, childSID)
 }
-
-func (h *Hub) noteGuestChildLocked(hostID, parentSID, childSID, subagentID string) {
+func (h *Hub) noteGuestChildLocked(hostID, parentSID, childSID string) {
 	if hostID == "" || parentSID == "" || childSID == "" || parentSID == childSID {
 		return
 	}
-	next := make(map[string]string, guestChildCap)
-	if cur := h.guestChildren.Load(); cur != nil {
+	key := GuestSessionKey(hostID, childSID)
+	cur := h.guestChildren.Load()
+	if cur != nil {
+		if _, seen := (*cur)[key]; seen {
+			return
+		}
+	}
+	next := make(map[string]string)
+	if cur != nil {
 		for k, v := range *cur {
 			next[k] = v
 		}
 	}
-	ids := []string{childSID}
-	if subagentID != "" && subagentID != childSID {
-		ids = append(ids, subagentID)
-	}
-	for _, id := range ids {
-		key := GuestSessionKey(hostID, id)
-		if _, ok := next[key]; ok {
-			continue
-		}
-		next[key] = parentSID
-		h.guestChildKeys = append(h.guestChildKeys, key)
-	}
+	next[key] = parentSID
+	h.guestChildKeys = append(h.guestChildKeys, key)
 	if over := len(h.guestChildKeys) - guestChildCap; over > 0 {
 		for _, key := range h.guestChildKeys[:over] {
 			delete(next, key)
@@ -182,12 +190,8 @@ func (h *Hub) NoteHistoryChildren(hostID, fallbackParent string, body []byte) {
 	var page struct {
 		Updates []struct {
 			Params struct {
-				SessionID string `json:"sessionId"`
-				Update    struct {
-					SessionUpdate  string `json:"sessionUpdate"`
-					ChildSessionID string `json:"child_session_id"`
-					SubagentID     string `json:"subagent_id"`
-				} `json:"update"`
+				SessionID string    `json:"sessionId"`
+				Update    spawnMeta `json:"update"`
 			} `json:"params"`
 		} `json:"updates"`
 	}
@@ -195,14 +199,14 @@ func (h *Hub) NoteHistoryChildren(hostID, fallbackParent string, body []byte) {
 		return
 	}
 	for _, u := range page.Updates {
-		if u.Params.Update.SessionUpdate != "subagent_spawned" {
+		if u.Params.Update.Tag != "subagent_spawned" || u.Params.SessionID != "" && u.Params.SessionID != fallbackParent {
 			continue
 		}
 		parent := u.Params.SessionID
 		if parent == "" {
 			parent = fallbackParent
 		}
-		h.noteGuestChild(hostID, parent, u.Params.Update.ChildSessionID, u.Params.Update.SubagentID)
+		h.NoteGuestChild(hostID, parent, u.Params.Update.childOf(parent))
 	}
 }
 
@@ -216,24 +220,22 @@ func (h *Hub) NoteRunningSubagents(hostID, fallbackParent string, body []byte) {
 	if hostID == "" || !bytes.Contains(body, []byte(`subagents`)) {
 		return
 	}
-	var doc struct {
-		Result struct {
-			Subagents []struct {
-				SubagentID      string `json:"subagentId"`
-				ChildSessionID  string `json:"childSessionId"`
-				ParentSessionID string `json:"parentSessionId"`
-			} `json:"subagents"`
-		} `json:"result"`
-	}
-	if json.Unmarshal(body, &doc) != nil {
-		return
-	}
-	for _, row := range doc.Result.Subagents {
-		parent := row.ParentSessionID
-		if parent == "" {
-			parent = fallbackParent
+	for range 4 {
+		var doc struct {
+			Result    json.RawMessage `json:"result"`
+			Subagents []spawnMeta     `json:"subagents"`
+			OK        *bool           `json:"ok"`
 		}
-		h.noteGuestChild(hostID, parent, row.ChildSessionID, row.SubagentID)
+		if json.Unmarshal(body, &doc) != nil || doc.OK != nil && !*doc.OK {
+			return
+		}
+		if doc.Subagents != nil {
+			for _, row := range doc.Subagents {
+				h.NoteGuestChild(hostID, fallbackParent, row.childOf(fallbackParent))
+			}
+			return
+		}
+		body = doc.Result
 	}
 }
 

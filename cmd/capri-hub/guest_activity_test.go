@@ -1,0 +1,88 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
+)
+
+func TestGuestActivityPinnedAndProjected(t *testing.T) {
+	f := newGuestFixture(t)
+	f.host1.respond(capri.ActivityPath, json.RawMessage(`{"ok":true,"result":{"sessionId":"s1","runtimeId":"custom","tasks":{"state":"ok","complete":true,"items":[{"taskId":"a","sessionId":"s1","running":true,"output":"secret"},{"sessionId":"other","taskId":"secret"}]},"probe":{"state":"ok","complete":true,"items":[{"taskId":"p","pid":3456,"command":"secret"}]},"subagents":{"state":"ok","complete":true,"items":[{"parentSessionId":"s1","subagentId":"action","childSessionId":"child","agentAddress":"secret"},{"parentSessionId":"other","subagentId":"bad","childSessionId":"secret"}]}}}`))
+	post := func(path string, body map[string]any, want int) string {
+		t.Helper()
+		res, data := f.do(t, f.guest.Token, http.MethodPost, path+"?host=h1", body)
+		if res.StatusCode != want {
+			t.Fatalf("%s %d %v", path, res.StatusCode, data)
+		}
+		encoded, _ := json.Marshal(data)
+		return string(encoded)
+	}
+	got := post(capri.ActivityPath, map[string]any{"sessionId": "s1", "SessionID": "other", "cwd": "/wrong", "CWD": "/other", "taskId": "extra"}, 200)
+	if strings.Contains(got, "secret") || strings.Contains(got, "3456") || !strings.Contains(got, `"taskId":"a"`) || !strings.Contains(got, `"taskId":"p"`) {
+		t.Fatal(got)
+	}
+	f.host1.mu.Lock()
+	seen := f.host1.seen[0].Body
+	f.host1.mu.Unlock()
+	if len(seen) != 2 || seen["sessionId"] != "s1" || seen["cwd"] != "/w1" {
+		t.Fatal(seen)
+	}
+	for _, id := range []string{"action", "bad", "secret"} {
+		if f.h.GuestParentOf("h1", id) != "" {
+			t.Fatal(id)
+		}
+	}
+	if f.h.GuestParentOf("h1", "child") != "s1" {
+		t.Fatal("child unreadable")
+	}
+	post(capri.UpdatesPath, map[string]any{"sessionId": "child", "parentSessionId": "s1"}, 200)
+	post(capri.UpdatesPath, map[string]any{"sessionId": "child", "parentSessionId": "other"}, 403)
+	for _, sid := range []string{"other", "child"} {
+		for _, path := range []string{capri.ActivityPath, "/api/subagent/list-running", "/api/task-list", "/api/session-running-tasks", "/api/task-output"} {
+			post(path, map[string]any{"sessionId": sid, "taskId": "a"}, 403)
+		}
+	}
+	for _, path := range []string{"task-kill", "terminal/background", "subagent-cancel", "subagent/message", "subagent/get"} {
+		post("/api/"+path, map[string]any{"sessionId": "s1"}, 403)
+	}
+	f.host1.respond("/api/task-output", json.RawMessage(`{"ok":true,"task":{"taskId":"a","output":"allowed","pid":3456,"outputFile":"secret"}}`))
+	got = post("/api/task-output", map[string]any{"sessionId": "s1", "taskId": "a"}, 200)
+	if !strings.Contains(got, "allowed") || strings.Contains(got, "secret") || strings.Contains(got, "3456") {
+		t.Fatal(got)
+	}
+	post("/api/task-output", map[string]any{"sessionId": "s1", "taskId": "different"}, 502)
+}
+
+func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
+	for _, path := range []string{capri.UpdatesPath, "/api/subagent/list-running"} {
+		t.Run(path, func(t *testing.T) {
+			f := newGuestFixture(t)
+			body := `{"ok":true,"updates":[{"params":{"sessionId":"s1","update":{"sessionUpdate":"subagent_spawned","agentAddress":"secret","subagentId":"action","childSessionId":"child"}}}]}`
+			if path != capri.UpdatesPath {
+				body = `{"ok":true,"result":{"result":{"subagents":[{"parentSessionId":"s1","subagentId":"action","childSessionId":"child","agentAddress":"secret"}]}}}`
+			}
+			f.host1.respond(path, json.RawMessage(body))
+			res, data := f.do(t, f.guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "s1"})
+			raw, _ := json.Marshal(data)
+			if res.StatusCode != 200 || f.h.GuestParentOf("h1", "child") != "s1" || f.h.GuestParentOf("h1", "action") != "" || strings.Contains(string(raw), "secret") {
+				t.Fatal(string(raw))
+			}
+		})
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"worker","available":true,"capabilityVersion":8,"capabilities":{"taskList":true,"taskKill":true}},{"id":"private"}]}`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"worker", ""} {
+		out := map[string]any{}
+		guestActivityCatalog(raw, out, id)
+		data, _ := json.Marshal(out)
+		if strings.Contains(string(data), "private") || strings.Contains(string(data), "taskKill") || strings.Contains(string(data), "taskList") != (id != "") || out["guestActivity"] != true {
+			t.Fatal(string(data))
+		}
+	}
+}

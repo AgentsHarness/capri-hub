@@ -2,6 +2,7 @@ package hub
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 
 	capri "github.com/AgentsHarness/capri-hub/wire/session"
@@ -61,10 +62,16 @@ func interactionEnvelope(row map[string]any) bool {
 
 // Preserve page coordinates even for lite projection and offset-based reads.
 // An interaction is a live control message, never a replayable guest card.
-func GuestHistory(body []byte) ([]byte, error) {
+func GuestHistory(body []byte, target string) ([]byte, error) {
 	var page map[string]json.RawMessage
 	if err := json.Unmarshal(body, &page); err != nil {
 		return nil, err
+	}
+	if raw := page["sessionId"]; raw != nil {
+		var id string
+		if json.Unmarshal(raw, &id) != nil || id != "" && id != target {
+			return nil, errors.New("history target mismatch")
+		}
 	}
 	delete(page, "pendingRequests")
 	delete(page, "pendingInput")
@@ -77,6 +84,16 @@ func GuestHistory(body []byte) ([]byte, error) {
 			var fields map[string]any
 			if err := json.Unmarshal(row, &fields); err != nil {
 				return nil, err
+			}
+			params, _ := fields["params"].(map[string]any)
+			update, _ := params["update"].(map[string]any)
+			if sid, _ := params["sessionId"].(string); sid != "" && sid != target {
+				return nil, errors.New("history envelope target mismatch")
+			}
+			if tag, _ := update["sessionUpdate"].(string); strings.HasPrefix(tag, "subagent_") {
+				delete(update, "agentAddress")
+				delete(update, "agent_address")
+				updates[i], _ = json.Marshal(fields)
 			}
 			if interactionEnvelope(fields) {
 				stub := map[string]any{}
@@ -103,6 +120,18 @@ func GuestHistory(body []byte) ([]byte, error) {
 // its scoped status on this edge and never needs a request ID or answer.
 func guestProjection(ev Event) Event {
 	switch ev["type"] {
+	case "subagent_spawned", "subagent_progress", "subagent_finished":
+		data, err := MarshalEvent(ev)
+		var row Event
+		if err != nil || json.Unmarshal(data, &row) != nil {
+			return nil
+		}
+		update, _ := row["update"].(map[string]any)
+		for _, obj := range []map[string]any{row, update} {
+			delete(obj, "agentAddress")
+			delete(obj, "agent_address")
+		}
+		return row
 	case "client_request", "client_request_resolved", "pending_interaction", "interaction_resolved", "diff_review":
 		return Event{"type": ev["type"], "hostId": ev["hostId"], "sessionId": eventSessionID(ev), "seq": ev["seq"]}
 	case "session_notification", "ext_notification", "xai_notification", "tool_call", "tool_call_update", "tool_call_delta_chunk":
