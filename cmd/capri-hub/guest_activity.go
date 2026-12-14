@@ -30,9 +30,16 @@ func guestActivityCatalog(raw, out map[string]any, runtimeID string) {
 		}
 		caps, _ := item["capabilities"].(map[string]any)
 		allowed := map[string]bool{}
-		for _, k := range []string{capri.TaskList, capri.SubagentList, capri.TaskProbe, capri.TaskOutput, capri.GrokExtensions, capri.SessionInfo, capri.SessionStats, capri.SessionUsage, capri.ContextUsageCap} {
+		for _, k := range []string{capri.TaskList, capri.SubagentList, capri.TaskProbe, capri.TaskOutput, capri.SessionInfo, capri.SessionStats, capri.SessionUsage, capri.ContextUsageCap} {
 			if val, ok := caps[k].(bool); ok {
 				allowed[k] = val
+			}
+		}
+		// Only older clients needed the native group to identify legacy
+		// activity reads. A v9 runtime never conveys private grants here.
+		if version, _ := item["capabilityVersion"].(float64); version < 9 {
+			if group, ok := caps[capri.GrokExtensions].(bool); ok {
+				allowed[capri.GrokExtensions] = group
 			}
 		}
 		catalog = append(catalog, map[string]any{"id": id, "available": item["available"] == true, "capabilityVersion": item["capabilityVersion"], "capabilities": allowed})

@@ -86,3 +86,16 @@ func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestIgnoresPrivateAndUnknownExtensions(t *testing.T) {
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"sample","available":true,"capabilityVersion":9,"capabilities":{"taskList":true,"grokExtensions":true,"grok.memory":true,"host.goal.manage":true,"future.action":true}}]}`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]any{}
+	guestActivityCatalog(raw, out, "sample")
+	encoded, _ := json.Marshal(out)
+	if !strings.Contains(string(encoded), `"taskList":true`) || strings.Contains(string(encoded), "grok") || strings.Contains(string(encoded), "goal") || strings.Contains(string(encoded), "future") {
+		t.Fatal(string(encoded))
+	}
+}

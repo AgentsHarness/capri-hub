@@ -1,0 +1,78 @@
+package session
+
+import "strings"
+
+// Extension names describe known, compiled actions. No URLs or executable
+// entry points are negotiated. A read grant alone never permits a mutation.
+const (
+	LiteralSlashBlock   = "literalSlashBlock"
+	QueueShell          = "queueShell"
+	Shell               = "shell"
+	ImageHandshake      = "imageHandshake"
+	LiteralSlashPadding = "literalSlashPadding"
+	GrokAgents          = "grok.agents"
+	GrokAgentsManage    = "grok.agents.manage"
+	GrokPersonas        = "grok.personas"
+	GrokPersonasManage  = "grok.personas.manage"
+	GrokMemory          = "grok.memory"
+	GrokMemoryManage    = "grok.memory.manage"
+	GrokSettings        = "grok.settings"
+	GrokSettingsManage  = "grok.settings.manage"
+	GrokModels          = "grok.models"
+	GrokModelsManage    = "grok.models.manage"
+	GrokMcp             = "grok.mcp"
+	GrokMcpManage       = "grok.mcp.manage"
+	GrokSkills          = "grok.skills"
+	GrokSkillsManage    = "grok.skills.manage"
+	GrokHooks           = "grok.hooks"
+	GrokHooksManage     = "grok.hooks.manage"
+	GrokWorkflows       = "grok.workflows"
+	GrokWorkflowsManage = "grok.workflows.manage"
+	GrokFs              = "grok.fs"
+	GrokFsManage        = "grok.fs.manage"
+	GrokGit             = "grok.git"
+	GrokGitManage       = "grok.git.manage"
+	GrokSessions        = "grok.sessions"
+	GrokSessionsManage  = "grok.sessions.manage"
+	HostGoal            = "host.goal"
+	HostGoalManage      = "host.goal.manage"
+	GrokMcpCall         = "grok.mcp.call"
+	GrokMcpAuth         = "grok.mcp.auth"
+	GrokPlugins         = "grok.plugins"
+	GrokBilling         = "grok.billing"
+	GrokHistorySearch   = "grok.historySearch"
+	GrokMode            = "grok.mode"
+	GrokBtw             = "grok.btw"
+	GrokRecap           = "grok.recap"
+	GrokScheduler       = "grok.scheduler"
+	GrokMedia           = "grok.media"
+	GrokLoop            = "grok.loop"
+	GrokRestart         = "grok.restart"
+	GrokFeedback        = "grok.feedback"
+	GrokPlan            = "grok.plan"
+	GrokSearch          = "grok.search"
+)
+
+// NativeExtensionAllowed resolves dependencies after the Host has verified
+// that this driver owns the in-process native backend. The legacy group can
+// veto these actions but cannot grant them.
+func NativeExtensionAllowed(caps map[string]bool, key string) bool {
+	if enabled, present := caps[GrokExtensions]; present && !enabled {
+		return false
+	}
+	if !caps[key] {
+		return false
+	}
+	if base, management := strings.CutSuffix(key, ".manage"); management {
+		return caps[base]
+	}
+	switch key {
+	case GrokMode:
+		return caps[Permissions]
+	case GrokBilling:
+		return caps[Billing]
+	case GrokMcpCall, GrokMcpAuth:
+		return caps[GrokMcp]
+	}
+	return true
+}

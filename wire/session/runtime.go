@@ -35,7 +35,9 @@ const (
 // Version 7 covers scoped interaction responses, independently of whether
 // a runtime installs a tool-approval policy or offers a permission mode.
 // Version 8 independently negotiates activity sources and controls.
-const CapabilityVersion = 8
+// Version 9 negotiates named provider reads and mutations, native goal
+// controls, shell, literal slash quoting and image handshake requirements.
+const CapabilityVersion = 9
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.
