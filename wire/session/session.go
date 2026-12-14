@@ -53,6 +53,11 @@ type ModelInfo struct {
 
 // Stats summarizes one session. Durations are milliseconds.
 type Stats struct {
+	// UsageSeq is the last per-call usage event included in a stable snapshot.
+	// Scoped to the current Host process and session. Nil means no delta boundary.
+	UsageSeq            *uint64       `json:"usageSeq,omitempty"`
+	ReasoningTokens     int64         `json:"reasoningTokens,omitempty"`
+	UsageIsIncomplete   bool          `json:"usageIsIncomplete,omitempty"`
 	Turns               int64         `json:"turns"`
 	Steps               int64         `json:"steps"`
 	LLMDurationMs       int64         `json:"llmDurationMs"`
@@ -118,6 +123,7 @@ type ContextDetail struct {
 
 // Usage is cumulative. One USD equals 10^10 ticks. Absent costs are unknown.
 type Usage struct {
+	CostIsPartial bool `json:"costIsPartial,omitempty"`
 	Tokens
 	APIDurationMs     int64            `json:"apiDurationMs,omitempty"`
 	CostUSDTicks      *int64           `json:"costUsdTicks,omitempty"`

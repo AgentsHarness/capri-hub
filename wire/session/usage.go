@@ -4,6 +4,7 @@ import "time"
 
 // UsageReport 是一次用量聚合的结果。
 type UsageReport struct {
+	UsageIsIncomplete bool `json:"usageIsIncomplete,omitempty"`
 	// From/To 归一化后的时间窗口（unix 秒）。
 	From     int64             `json:"from,omitempty"`
 	To       int64             `json:"to,omitempty"`
@@ -56,6 +57,7 @@ func normalizeUsageWindow(from, to int64) (int64, int64) {
 // Merge combines disjoint sources. The producer deduplicates overlapping
 // sources, such as a native journal and its checkpoint, before merging.
 func (dst *UsageReport) Merge(src *UsageReport) {
+	dst.UsageIsIncomplete = dst.UsageIsIncomplete || src.UsageIsIncomplete
 	dst.Sessions += src.Sessions
 	addStat(&dst.Total, src.Total)
 	for model, st := range src.ByModel {
