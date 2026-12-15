@@ -51,11 +51,23 @@ func TestGuestInteractionStatusAndHistory(t *testing.T) {
 		} {
 			updates = append(updates, map[string]any{"msgSeq": i + 1, "params": map[string]any{"update": update}})
 		}
-		f.host1.respond("/api/session-updates", map[string]any{"updates": updates, "totalCount": 6, "pendingRequests": []any{request}})
+		f.host1.respond("/api/session-updates", map[string]any{"ok": true, "sessionId": "s1", "updates": updates, "totalCount": 6, "pendingRequests": []any{request}})
 		res, page := f.do(t, f.guest.Token, http.MethodPost, "/api/session-updates?host=h1", map[string]any{"sessionId": "s1", "detail": detail, "stream": true})
 		data, _ := json.Marshal(page)
 		if res.StatusCode != 200 || bytes.Contains(data, []byte("private")) || !bytes.Contains(data, []byte("public-list")) || !bytes.Contains(data, []byte("msgSeqEnd")) || len(page["updates"].([]any)) != 6 || page["updates"].([]any)[2].(map[string]any)["msgSeq"] != 3.0 {
 			t.Fatal(string(data))
+		}
+	}
+}
+
+func TestGuestHistoryRequiresExactOwner(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, page := range []map[string]any{{}, {"sessionId": ""}, {"sessionId": "s2"}, {"sessionId": 1}} {
+		page["updates"] = []any{map[string]any{"text": "private"}}
+		f.host1.respond("/api/session-updates", page)
+		res, body := f.do(t, f.guest.Token, http.MethodPost, "/api/session-updates?host=h1", map[string]any{"sessionId": "s1"})
+		if res.StatusCode != http.StatusBadGateway || body["updates"] != nil {
+			t.Fatalf("unexpected response %d: %v", res.StatusCode, body)
 		}
 	}
 }

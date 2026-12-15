@@ -67,11 +67,9 @@ func GuestHistory(body []byte, target string) ([]byte, error) {
 	if err := json.Unmarshal(body, &page); err != nil {
 		return nil, err
 	}
-	if raw := page["sessionId"]; raw != nil {
-		var id string
-		if json.Unmarshal(raw, &id) != nil || id != "" && id != target {
-			return nil, errors.New("history target mismatch")
-		}
+	var id string
+	if json.Unmarshal(page["sessionId"], &id) != nil || id == "" || id != target {
+		return nil, errors.New("history target mismatch")
 	}
 	delete(page, "pendingRequests")
 	delete(page, "pendingInput")

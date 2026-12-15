@@ -21,14 +21,41 @@ const (
 	SubagentMessage    = "subagentMessage"
 )
 
+// A UI stop can notify the agent. Teardown is silent.
+type TaskKillSource = string
+
+//capri:enum TaskKillSource
+const (
+	TaskKillClientUI = "clientUi"
+	TaskKillTeardown = "teardown"
+)
+
+type TaskKillOutcome = string
+
+//capri:enum TaskKillOutcome
+const (
+	TaskKilled        = "killed"
+	TaskAlreadyExited = "already_exited"
+	TaskNotFound      = "not_found"
+)
+
+type ActivityState = string
+
+//capri:enum ActivityState
+const (
+	ActivityOK          = "ok"
+	ActivityUnsupported = "unsupported"
+	ActivityFailed      = "failed"
+)
+
 type ActivityRequest struct {
 	Target
-	RuntimeID  string `json:"runtimeId,omitempty"`
-	TaskID     string `json:"taskId,omitempty"`
-	TerminalID string `json:"terminalId,omitempty"`
-	SubagentID string `json:"subagentId,omitempty"`
-	Source     string `json:"source,omitempty"`
-	Text       string `json:"text,omitempty"`
+	RuntimeID  string         `json:"runtimeId,omitempty"`
+	TaskID     string         `json:"taskId,omitempty"`
+	TerminalID string         `json:"terminalId,omitempty"`
+	SubagentID string         `json:"subagentId,omitempty"`
+	Source     TaskKillSource `json:"source,omitempty"`
+	Text       string         `json:"text,omitempty"`
 	SubagentMessagePayload
 }
 
@@ -52,11 +79,11 @@ type Activity struct {
 }
 
 type ActivitySource[T any] struct {
-	State    string `json:"state"` // ok, unsupported, failed
-	At       int64  `json:"at"`    // Unix milliseconds at completion
-	Complete bool   `json:"complete"`
-	Reason   string `json:"reason,omitempty"` // timeout or unavailable
-	Items    []T    `json:"items"`
+	State    ActivityState `json:"state"`
+	At       int64         `json:"at"` // Unix milliseconds at completion
+	Complete bool          `json:"complete"`
+	Reason   string        `json:"reason,omitempty"` // timeout or unavailable
+	Items    []T           `json:"items"`
 }
 
 type ActivityTask struct {
@@ -69,13 +96,13 @@ type ActivityTask struct {
 }
 
 type TaskKillResult struct {
-	TaskID  string `json:"taskId"`
-	Outcome string `json:"outcome"`
+	TaskID  string          `json:"taskId"`
+	Outcome TaskKillOutcome `json:"outcome"`
 }
 
 func (r TaskKillResult) ValidFor(taskID string) bool {
 	return taskID != "" && r.TaskID == taskID &&
-		(r.Outcome == "killed" || r.Outcome == "already_exited" || r.Outcome == "not_found")
+		(r.Outcome == TaskKilled || r.Outcome == TaskAlreadyExited || r.Outcome == TaskNotFound)
 }
 
 type ActivityProcess struct {

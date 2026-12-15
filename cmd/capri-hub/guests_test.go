@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AgentsHarness/capri-hub/internal/hub"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"github.com/coder/websocket"
 )
 
@@ -105,7 +106,12 @@ func (f *fakeHost) serve(ctx context.Context) {
 				"authMeta":        map[string]any{"token": "leak"},
 			}
 		} else {
-			out = map[string]any{"ok": true, "echo": map[string]any{"path": frame.Path, "body": body}}
+			response := map[string]any{"ok": true, "echo": map[string]any{"path": frame.Path, "body": body}}
+			if frame.Path == capri.UpdatesPath {
+				response["sessionId"] = body["sessionId"]
+				response["updates"] = []any{}
+			}
+			out = response
 		}
 		resp, _ := json.Marshal(map[string]any{
 			"v": 3, "type": "respond", "reqId": frame.ReqID, "seq": 0,

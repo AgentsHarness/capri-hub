@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/AgentsHarness/capri-hub/internal/hub"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"github.com/quic-go/quic-go"
 )
 
@@ -164,7 +165,7 @@ func buildHandler(h *hub.Hub, feToken string, tickets *feTicketStore, lim *pairL
 	mux.HandleFunc("POST /api/pair", handlePair(h, lim))
 	mux.HandleFunc("GET /ws/host", handleHostWS(h))
 	// Browser-facing: FE token / user token gate when configured.
-	mux.HandleFunc("GET /api/hosts", auth.requireIdentified(handleHosts(h)))
+	mux.HandleFunc("GET "+capri.HostsPath, auth.requireIdentified(handleHosts(h)))
 	mux.HandleFunc("DELETE /api/hosts/{hostId}", auth.requireMember(handleUnpair(h)))
 	mux.HandleFunc("POST /api/hosts/{hostId}/rename", auth.requireMember(handleRenameHost(h)))
 	// Guests do not do sequence gap-pulls: the hub filters their stream by

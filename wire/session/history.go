@@ -1,5 +1,8 @@
 package session
 
+type HistoryDetail = string
+
+//capri:enum HistoryDetail
 const (
 	DetailFull = "full"
 	DetailMeta = "meta"
@@ -16,7 +19,7 @@ const (
 // FE uses it for per-turn history paging (load one previous user turn).
 // Empty/nil when the agent omitted it (offset/limit pages, older agents).
 type UpdatesPage struct {
-	Updates      []any `json:"updates"`
+	Updates      []any `json:"updates,omitzero"`
 	TotalCount   int   `json:"totalCount"`
 	HasMore      bool  `json:"hasMore"`
 	PromptStarts []int `json:"promptStarts,omitempty"`
@@ -27,10 +30,7 @@ type UpdatesPage struct {
 	// Btw：/btw 侧问回放记录（btw_history.jsonl；只在本地归一化路径可用，
 	// agent 透传路径不带）。不占 msgSeq 空间，分页游标不受影响。
 	Btw []SessionBtw `json:"btw,omitempty"`
-	// Projected / OmittedBytes 是 lite 投影的能力回显（契约 [B]，见
-	// lite.go）：只在投影真正生效时非空，由 handler 决定回不回相应键。
-	// json:"-"：本页从不整体序列化（handler 现拼响应），不给任何出口
-	// 多出键的机会。
+	// The HTTP response exposes projection metadata only after applying it.
 	Projected    string `json:"-"`
 	OmittedBytes int64  `json:"-"`
 }
@@ -53,10 +53,22 @@ type SessionBtw struct {
 // Offset and limit address the normalized timeline. TurnIndex selects a
 // tail by user turns and takes priority. Detail is a host projection.
 type SessionUpdatesOpts struct {
-	Offset    *int64 `json:"offset,omitempty"`
-	Limit     *int   `json:"limit,omitempty"`
-	Stream    bool   `json:"stream,omitempty"`
-	ChunkSize *int   `json:"chunkSize,omitempty"`
-	TurnIndex *int   `json:"turnIndex,omitempty"`
-	Detail    string `json:"detail,omitempty"`
+	Offset    *int64        `json:"offset,omitempty"`
+	Limit     *int          `json:"limit,omitempty"`
+	Stream    bool          `json:"stream,omitempty"`
+	ChunkSize *int          `json:"chunkSize,omitempty"`
+	TurnIndex *int          `json:"turnIndex,omitempty"`
+	Detail    HistoryDetail `json:"detail,omitempty"`
+}
+
+// UpdatesResponse distinguishes metadata-only pages (updates absent) from
+// empty histories (updates: []). Goal is explicitly null when unavailable.
+type UpdatesResponse struct {
+	OK        bool   `json:"ok"`
+	SessionID string `json:"sessionId"`
+	UpdatesPage
+	Projected    HistoryDetail  `json:"projected,omitempty"`
+	OmittedBytes *int64         `json:"omittedBytes,omitempty"`
+	Streamed     bool           `json:"streamed,omitempty"`
+	Goal         map[string]any `json:"goal"`
 }

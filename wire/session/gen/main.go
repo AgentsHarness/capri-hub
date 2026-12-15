@@ -1,5 +1,5 @@
 // Command gen exports the shared session contract. From wire/session run
-// go run ./gen to update the checked-in frontend file, or add -check in CI.
+// go run ./gen to update both frontend files, or add -check in CI.
 package main
 
 import (
@@ -23,19 +23,31 @@ import (
 
 const output = "../../../acp-fe/src/api/types/session.generated.ts"
 
+const header = `// Generated from acp-hub/wire/session. Do not edit.
+// From that directory run go run ./gen to update or go run ./gen -check to verify.
+
+`
+
+type generated struct {
+	metadata []byte
+	payloads []byte
+}
+
+func payloadPath(path string) string {
+	base := strings.TrimSuffix(strings.TrimSuffix(path, ".ts"), ".generated")
+	return base + ".payloads.generated.ts"
+}
+
 func main() {
 	out := flag.String("out", output, "output TypeScript file")
 	check := flag.Bool("check", false, "fail instead of writing if the generated contract differs")
 	flag.Parse()
-	data, err := generate(".")
-	if err == nil && *check {
-		var current []byte
-		current, err = os.ReadFile(*out)
-		if err == nil && !bytes.Equal(current, data) {
-			err = fmt.Errorf("%s is stale, run go run ./gen", *out)
-		}
-	} else if err == nil {
-		err = os.WriteFile(*out, data, 0o644)
+	files, err := generate(".")
+	if err == nil {
+		err = writeOrCheck(*out, files.metadata, *check)
+	}
+	if err == nil {
+		err = writeOrCheck(payloadPath(*out), files.payloads, *check)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gen:", err)
@@ -43,7 +55,22 @@ func main() {
 	}
 }
 
-func generate(dir string) ([]byte, error) {
+func writeOrCheck(path string, data []byte, check bool) error {
+	if !check {
+		return os.WriteFile(path, data, 0o644)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(current, data) {
+		return fmt.Errorf("%s is stale, run go run ./gen", path)
+	}
+	return nil
+}
+
+func generate(dir string) (*generated, error) {
+	payloads := payloadSchema{types: map[string]*ast.TypeSpec{}, enums: map[string][]string{}}
 	paths := map[string]string{}
 	capabilities := map[string]struct{}{}
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -60,10 +87,22 @@ func generate(dir string) ([]byte, error) {
 		}
 		for _, decl := range f.Decls {
 			group, ok := decl.(*ast.GenDecl)
-			if !ok || group.Tok != token.CONST {
+			if !ok {
 				continue
 			}
-			if err := collect(group, paths, capabilities); err != nil {
+			if group.Tok == token.TYPE {
+				for _, spec := range group.Specs {
+					typ := spec.(*ast.TypeSpec)
+					if typ.Name.IsExported() && !separateContract(typ.Name.Name) {
+						payloads.types[typ.Name.Name] = typ
+					}
+				}
+				continue
+			}
+			if group.Tok != token.CONST {
+				continue
+			}
+			if err := collect(group, paths, capabilities, payloads.enums); err != nil {
 				return nil, fmt.Errorf("%s: %w", file, err)
 			}
 		}
@@ -81,10 +120,7 @@ func generate(dir string) ([]byte, error) {
 		}
 	}
 	var b bytes.Buffer
-	b.WriteString(`// Generated from acp-hub/wire/session. Do not edit.
-// From that directory run go run ./gen to update or go run ./gen -check to verify.
-
-`)
+	b.WriteString(header)
 	fmt.Fprintf(&b, "export const CAPABILITY_VERSION = %d\n", session.CapabilityVersion)
 	fmt.Fprintf(&b, "export const WORKSPACE_VERSION = %d\n\n", session.WorkspaceVersion)
 	// JSON sorts map keys and escapes all wire strings deterministically.
@@ -108,20 +144,36 @@ func generate(dir string) ([]byte, error) {
 		}
 	}
 	b.WriteString("}\n")
-	return b.Bytes(), nil
+	types, err := payloads.render()
+	if err != nil {
+		return nil, err
+	}
+	return &generated{metadata: b.Bytes(), payloads: types}, nil
 }
 
-// Only *Path literals and tagged capability groups are part of this export.
-// Other wire strings (rewind modes, detail levels, etc.) are not grants.
-func collect(group *ast.GenDecl, paths map[string]string, capabilities map[string]struct{}) error {
-	capability := group.Doc != nil && slices.ContainsFunc(group.Doc.List, func(comment *ast.Comment) bool {
-		return comment.Text == "//capri:capability"
-	})
+// Capability keys and enums have separate namespaces. Only paths and
+// explicitly marked constant groups are part of the browser contract.
+func collect(group *ast.GenDecl, paths map[string]string, capabilities map[string]struct{}, enums map[string][]string) error {
+	var capability bool
+	var enum string
+	if group.Doc != nil {
+		for _, comment := range group.Doc.List {
+			if comment.Text == "//capri:capability" {
+				capability = true
+			}
+			if name, ok := strings.CutPrefix(comment.Text, "//capri:enum "); ok {
+				enum = strings.TrimSpace(name)
+				if !token.IsIdentifier(enum) || !ast.IsExported(enum) {
+					return fmt.Errorf("invalid enum name %q", enum)
+				}
+			}
+		}
+	}
 	for _, spec := range group.Specs {
 		s := spec.(*ast.ValueSpec)
 		name := s.Names[0].Name
 		path, isPath := strings.CutSuffix(name, "Path")
-		if !isPath && !capability {
+		if !isPath && !capability && enum == "" {
 			continue
 		}
 		if len(s.Names) != 1 || len(s.Values) != 1 {
@@ -135,7 +187,15 @@ func collect(group *ast.GenDecl, paths map[string]string, capabilities map[strin
 		if err != nil || value == "" || isPath != strings.HasPrefix(value, "/") {
 			return fmt.Errorf("invalid %s: %s", name, literal.Value)
 		}
-		if isPath {
+		if enum != "" {
+			if capability || isPath || slices.Contains(enums[enum], value) {
+				return fmt.Errorf("invalid or duplicate %s value %q", enum, value)
+			}
+			enums[enum] = append(enums[enum], value)
+		} else if isPath {
+			if path == "" || paths[path] != "" || isDuplicatePath(paths, value) {
+				return fmt.Errorf("invalid or duplicate path %q for %s", value, name)
+			}
 			paths[path] = value
 		} else if _, duplicate := capabilities[value]; duplicate {
 			return fmt.Errorf("duplicate capability %s", value)
@@ -144,4 +204,13 @@ func collect(group *ast.GenDecl, paths map[string]string, capabilities map[strin
 		}
 	}
 	return nil
+}
+
+func isDuplicatePath(paths map[string]string, value string) bool {
+	for _, path := range paths {
+		if path == value {
+			return true
+		}
+	}
+	return false
 }

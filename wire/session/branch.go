@@ -19,35 +19,86 @@ const (
 	RewindAll          = "rewindAll"
 )
 
+type BranchAction = string
+
+//capri:enum BranchAction
+const (
+	BranchActionList  = "list"
+	BranchActionTree  = "tree"
+	BranchActionClone = "clone"
+	BranchActionFork  = "fork"
+)
+
+type RewindAction = string
+
+//capri:enum RewindAction
+const (
+	RewindActionList    = "list"
+	RewindActionPreview = "preview"
+	RewindActionExecute = "execute"
+)
+
+type RewindMode = string
+
+//capri:enum RewindMode
 const (
 	ConversationOnly     = "conversation_only"
 	FilesOnly            = "files_only"
 	ConversationAndFiles = "all"
 )
 
+type CompactRequest struct {
+	SessionID          string `json:"sessionId"`
+	CustomInstructions string `json:"customInstructions,omitempty"`
+}
+
 // EntryID is an opaque provider locator from list, tree or the optional
 // branchEntryId on a history envelope. It is never a window offset.
 type BranchRequest struct {
 	Target
-	RuntimeID string `json:"runtimeId,omitempty"`
-	Action    string `json:"action"` // list, tree, clone, fork
-	EntryID   string `json:"entryId,omitempty"`
+	RuntimeID string       `json:"runtimeId,omitempty"`
+	Action    BranchAction `json:"action"`
+	EntryID   string       `json:"entryId,omitempty"`
 }
 
 type BranchMessage struct {
+	Index   *int   `json:"index,omitempty"` // display only
 	EntryID string `json:"entryId"`
 	Text    string `json:"text"`
 }
 
+type BranchNode struct {
+	BranchMessage
+	Role     string  `json:"role"`
+	Label    *string `json:"label,omitempty"`
+	Depth    int     `json:"depth"`
+	Leaf     bool    `json:"leaf"`
+	Forkable bool    `json:"forkable"`
+}
+
+type BranchResult struct {
+	SessionID    string  `json:"sessionId,omitempty"`
+	Cwd          string  `json:"cwd,omitempty"`
+	RuntimeID    string  `json:"runtimeId,omitempty"`
+	IncludesTurn *bool   `json:"includesTurn,omitempty"`
+	Warning      string  `json:"warning,omitempty"`
+	CanReopen    bool    `json:"canReopen,omitempty"`
+	Text         *string `json:"text,omitempty"`
+	// A list or tree response always carries its array, even when empty.
+	Messages []BranchMessage `json:"messages,omitzero"`
+	Tree     []BranchNode    `json:"tree,omitzero"`
+	LeafID   *string         `json:"leafId,omitempty"`
+}
+
 type RewindRequest struct {
 	Target
-	RuntimeID        string `json:"runtimeId"`
-	Action           string `json:"action"` // list, preview, execute
-	EntryID          string `json:"entryId,omitempty"`
-	Mode             string `json:"mode,omitempty"`
-	PreviewID        string `json:"previewId,omitempty"`
-	Confirmed        bool   `json:"confirmed,omitempty"`
-	ConfirmConflicts bool   `json:"confirmConflicts,omitempty"`
+	RuntimeID        string       `json:"runtimeId"`
+	Action           RewindAction `json:"action"`
+	EntryID          string       `json:"entryId,omitempty"`
+	Mode             RewindMode   `json:"mode,omitempty"`
+	PreviewID        string       `json:"previewId,omitempty"`
+	Confirmed        bool         `json:"confirmed,omitempty"`
+	ConfirmConflicts bool         `json:"confirmConflicts,omitempty"`
 }
 
 type RewindPoint struct {
@@ -64,9 +115,9 @@ type RewindConflict struct {
 }
 
 type RewindResult struct {
-	Points            []RewindPoint    `json:"points,omitempty"`
+	Points            []RewindPoint    `json:"points,omitzero"`
 	PreviewID         string           `json:"previewId,omitempty"`
-	Mode              string           `json:"mode,omitempty"`
+	Mode              RewindMode       `json:"mode,omitempty"`
 	TargetPromptIndex *int             `json:"targetPromptIndex,omitempty"`
 	PromptText        string           `json:"promptText,omitempty"`
 	CleanFiles        []string         `json:"cleanFiles,omitempty"`

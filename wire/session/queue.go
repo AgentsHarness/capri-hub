@@ -39,3 +39,8 @@ type QueueRequest struct {
 	IDs             []string `json:"ids,omitempty"`
 	ExpectedVersion *int64   `json:"expectedVersion,omitempty"`
 }
+
+type InterjectRequest struct {
+	QueueRequest
+	Text string `json:"text"`
+}

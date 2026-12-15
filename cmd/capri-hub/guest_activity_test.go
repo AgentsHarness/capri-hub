@@ -61,7 +61,7 @@ func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
 	for _, path := range []string{capri.UpdatesPath, capri.ActivityPath} {
 		t.Run(path, func(t *testing.T) {
 			f := newGuestFixture(t)
-			body := `{"ok":true,"updates":[{"params":{"sessionId":"s1","update":{"sessionUpdate":"subagent_spawned","agentAddress":"secret","subagentId":"action","childSessionId":"child"}}}]}`
+			body := `{"ok":true,"sessionId":"s1","updates":[{"params":{"sessionId":"s1","update":{"sessionUpdate":"subagent_spawned","agentAddress":"secret","subagentId":"action","childSessionId":"child"}}}]}`
 			if path != capri.UpdatesPath {
 				body = `{"ok":true,"result":{"sessionId":"s1","subagents":{"state":"ok","items":[{"parentSessionId":"s1","subagentId":"action","childSessionId":"child","agentAddress":"secret"}]}}}`
 			}

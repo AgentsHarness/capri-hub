@@ -51,6 +51,8 @@ type RenameRequest struct {
 type UpdatesRequest struct {
 	Target
 	SessionUpdatesOpts
+	// The Hub checks the parent-child relationship for guest history reads.
+	ParentSessionID string `json:"parentSessionId,omitempty"`
 }
 
 type PromptRequest struct {
