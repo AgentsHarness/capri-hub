@@ -5,6 +5,7 @@ type Event map[string]any
 
 // SessionConfig for session/new.
 type SessionConfig struct {
+	RuntimeMode           *ModePatch       `json:"runtimeMode,omitempty"`
 	RuntimeID             string           `json:"runtimeId,omitempty"`
 	RuntimeContextWindow  uint64           `json:"runtimeContextWindow,omitempty"`
 	RuntimeModel          string           `json:"runtimeModel,omitempty"`
