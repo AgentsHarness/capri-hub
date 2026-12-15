@@ -14,10 +14,17 @@ const (
 	ModelSwitch     = "modelSwitch"
 	ReasoningEffort = "reasoningEffort"
 	ModelPreview    = "modelPreview"
+	// A restored catalog may remap a model ID and omit its saved effort.
+	RestoreSavedEffort = "restoreSavedEffort"
 )
 
 //capri:capability
-const Commands = "commands"
+const (
+	Commands = "commands"
+	// Reserve client-side prompt actions even when the command catalog
+	// offers a colliding command and the client lacks the action grant.
+	ReservedPromptCommands = "reservedPromptCommands"
+)
 
 //capri:capability
 const (

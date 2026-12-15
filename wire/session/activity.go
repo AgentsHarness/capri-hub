@@ -28,6 +28,16 @@ type ActivityRequest struct {
 	TerminalID string `json:"terminalId,omitempty"`
 	SubagentID string `json:"subagentId,omitempty"`
 	Source     string `json:"source,omitempty"`
+	Text       string `json:"text,omitempty"`
+	SubagentMessagePayload
+}
+
+// SubagentMessagePayload is embedded so its JSON fields stay at the top
+// level. AgentAddress and Content take precedence over SubagentID and Text.
+type SubagentMessagePayload struct {
+	AgentAddress string `json:"agentAddress,omitempty"`
+	Queue        bool   `json:"queue,omitempty"`
+	Content      []any  `json:"content,omitempty"`
 }
 
 // Only an ok, complete pair of registry and probe can attribute detached

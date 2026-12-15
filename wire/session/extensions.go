@@ -52,7 +52,6 @@ const (
 	GrokRestart         = "grok.restart"
 	GrokFeedback        = "grok.feedback"
 	GrokPlan            = "grok.plan"
-	GrokSearch          = "grok.search"
 )
 
 // NativeExtensionAllowed requires both an action and its declared dependency.
