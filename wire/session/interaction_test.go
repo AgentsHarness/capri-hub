@@ -10,13 +10,15 @@ func TestClientResponseIdentityAndPayload(t *testing.T) {
 		input string
 		valid bool
 	}{
-		{`{"requestId":"r","error":"legacy"}`, true},
+		{`{"requestId":"r","error":"unscoped"}`, false},
+		{`{"requestId":"r","sessionId":"s","receivedAt":12,"error":"missing kind"}`, false},
+		{`{"requestId":"r","sessionId":"s","receivedAt":12,"interactionKind":"select","result":{"outcome":"accepted","optionId":"yes"}}`, true},
 		{`{"requestId":"r","sessionId":"s","receivedAt":12,"interactionKind":"permission","result":{"outcome":"cancelled"}}`, true},
 		{`{"requestId":"r","sessionId":"s","receivedAt":12,"interactionKind":"input","error":"unsupported"}`, true},
 		{`{"requestId":"r","receivedAt":12,"interactionKind":"permission","error":"missing session"}`, false},
 		{`{"requestId":"r","sessionId":"s","interactionKind":"permission","result":{"outcome":"cancelled"}}`, false},
 		{`{"sessionId":"s","receivedAt":12,"interactionKind":"permission","result":{}}`, false},
-		{`{"requestId":"r","result":{},"error":"ambiguous"}`, false},
+		{`{"requestId":"r","sessionId":"s","receivedAt":12,"interactionKind":"input","result":{},"error":"ambiguous"}`, false},
 		{`{"requestId":"r"}`, false},
 	} {
 		var body ClientResponse

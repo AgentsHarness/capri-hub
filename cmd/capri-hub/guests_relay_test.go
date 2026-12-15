@@ -205,9 +205,7 @@ func TestGuestHostsFiltered(t *testing.T) {
 	}
 }
 
-// TestGuestRelayEnforcement: host outside the whitelist → 403; a path
-// outside the read whitelist → 403; a sessionId outside the whitelist is
-// rewritten to the host's first whitelisted session.
+// The guest must name a session granted on the requested device.
 func TestGuestRelayEnforcement(t *testing.T) {
 	f := newGuestFixture(t)
 
@@ -239,25 +237,16 @@ func TestGuestRelayEnforcement(t *testing.T) {
 		t.Errorf("sessionId not forwarded: %v", echoBody)
 	}
 
-	// Out-of-scope session id on a whitelisted host falls back to the
-	// host's first whitelisted session, and cwd follows it.
-	res, body = f.do(t, f.guest.Token, http.MethodPost, "/api/session-updates?host=h1",
-		map[string]any{"sessionId": "someone-else", "cwd": "/secret"})
-	if res.StatusCode != 200 {
-		t.Fatalf("fallback = %d %v", res.StatusCode, body)
-	}
-	echo, _ = body["echo"].(map[string]any)
-	echoBody, _ = echo["body"].(map[string]any)
-	if echoBody["sessionId"] != "s1" {
-		t.Errorf("out-of-scope sessionId was not rewritten: %v", echoBody)
-	}
-	if echoBody["cwd"] != "/w1" {
-		t.Errorf("cwd was not rewritten: %v", echoBody)
+	for _, target := range []map[string]any{{"sessionId": "someone-else", "cwd": "/secret"}, {}, {"SessionID": "s1"}} {
+		res, _ = f.do(t, f.guest.Token, http.MethodPost, "/api/session-updates?host=h1", target)
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("invalid target %v: %d", target, res.StatusCode)
+		}
 	}
 
 	// No ?host= at all → the token's first whitelisted host.
 	res, body = f.do(t, f.guest.Token, http.MethodPost, "/api/session-stats",
-		map[string]any{"sessionId": "s2", "cwd": "/w2"})
+		map[string]any{"sessionId": "s1", "cwd": "/w1"})
 	if res.StatusCode != 200 {
 		t.Fatalf("default host relay = %d %v", res.StatusCode, body)
 	}
@@ -298,7 +287,7 @@ func TestGuestRelayChildSession(t *testing.T) {
 	}
 
 	res, body := f.do(t, f.guest.Token, http.MethodPost, "/api/session-updates?host=h1",
-		map[string]any{"sessionId": "child-1", "cwd": "/tmp/child", "offset": -10})
+		map[string]any{"sessionId": "child-1", "parentSessionId": "s1", "cwd": "/tmp/child", "offset": -10})
 	if res.StatusCode != 200 {
 		t.Fatalf("child relay = %d %v", res.StatusCode, body)
 	}
@@ -311,16 +300,15 @@ func TestGuestRelayChildSession(t *testing.T) {
 		t.Errorf("child cwd must be pinned to the whitelisted parent: %v", echoBody)
 	}
 
-	// A session with no recorded parent still falls back to the whitelist.
-	res, body = f.do(t, f.guest.Token, http.MethodPost, "/api/session-updates?host=h1",
-		map[string]any{"sessionId": "child-unknown", "cwd": "/tmp/x"})
-	if res.StatusCode != 200 {
-		t.Fatalf("fallback relay = %d %v", res.StatusCode, body)
-	}
-	echo, _ = body["echo"].(map[string]any)
-	echoBody, _ = echo["body"].(map[string]any)
-	if echoBody["sessionId"] != "s1" || echoBody["cwd"] != "/w1" {
-		t.Errorf("unknown session was not rewritten to the whitelist: %v", echoBody)
+	for _, target := range []map[string]any{
+		{"sessionId": "child-1"},
+		{"sessionId": "child-unknown", "parentSessionId": "s1"},
+		{"sessionId": "child-1", "parentSessionId": "another"},
+	} {
+		res, _ = f.do(t, f.guest.Token, http.MethodPost, "/api/session-updates?host=h1", target)
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("invalid child target %v: %d", target, res.StatusCode)
+		}
 	}
 }
 
@@ -544,9 +532,13 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.host1.respond("/api/git-info", map[string]any{"ok": true, "branch": "topic", "isWorktree": true, "mainRepo": "/private", "other": true})
-	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info", "/api/session-plan"} {
+	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info", "/api/extensions/grok/plan"} {
+		res, _ := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "other"})
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s accepted an ungranted session: %d", path, res.StatusCode)
+		}
 		res, data := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{
-			"sessionId": "other", "SessionID": "other", "sessionid": "other",
+			"sessionId": id, "SessionID": "other", "sessionid": "other",
 			"cwd": "/unshared", "CWD": "/bad", "cWd": "/bad", "extra": true,
 		})
 		if res.StatusCode != 200 {
@@ -556,7 +548,7 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 			if len(data) != 4 || data["branch"] != "topic" || data["isWorktree"] != true || data["sessionId"] != id {
 				t.Fatal(data)
 			}
-			pinned, ok := enforceGuestRelay(f.h, identity{Role: "guest", Sessions: guest.Sessions}, "h1", path, []byte(`{"sessionId":"other","CWD":"/bad","SessionID":"other"}`))
+			pinned, ok := enforceGuestRelay(f.h, identity{Role: "guest", Sessions: guest.Sessions}, "h1", path, []byte(`{"sessionId":"`+id+`","CWD":"/bad","SessionID":"other"}`))
 			if !ok || string(pinned) != `{"cwd":"/pi","sessionId":"`+id+`"}` {
 				t.Fatalf("guest target %s", pinned)
 			}
@@ -564,7 +556,7 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 		}
 		sent := data["echo"].(map[string]any)["body"].(map[string]any)
 		want := map[string]any{"sessionId": id}
-		if path == "/api/session-stats" || path == "/api/session-plan" || path == "/api/session-info" {
+		if path == "/api/session-stats" || path == "/api/extensions/grok/plan" || path == "/api/session-info" {
 			want["cwd"] = "/pi"
 		}
 		if !maps.Equal(sent, want) {

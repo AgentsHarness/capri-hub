@@ -7,7 +7,6 @@ import (
 	"errors"
 	"github.com/AgentsHarness/capri-hub/internal/hub"
 	"github.com/AgentsHarness/capri-hub/wire"
-	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,57 +14,22 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
-// guestRelayPaths is the read-only surface a guest token may relay. Every
-// entry is a session-history / session-metadata read; anything else under
-// /api/* is 403 for guests. Rewriting (sessionId/cwd forced into the
-// whitelist) happens for the session-scoped subset below.
-var guestRelayPaths = map[string]bool{
-	capri.UpdatesPath:            true,
-	capri.ActivityPath:           true,
-	"/api/session-running-tasks": true,
-	capri.StatsPath:              true,
-	"/api/session-plan":          true,
-	capri.InfoPath:               true,
-	capri.DetailsPath:            true,
-	capri.UsagePath:              true,
-	capri.GitInfoPath:            true,
-
-	"/api/subagent/list-running": true,
-	"/api/task-list":             true,
-	"/api/task-output":           true,
-	capri.StatusPath:             true,
-}
-
-// guestSessionPaths take a top-level sessionId, and most also a cwd. The
-// guest relay force-rewrites both to a whitelisted (session, cwd) pair so a
-// hand-crafted request cannot read another session.
-var guestCwdPaths = map[string]bool{
-	capri.UpdatesPath:            true,
-	capri.ActivityPath:           true,
-	"/api/session-running-tasks": true,
-	capri.StatsPath:              true,
-	"/api/session-plan":          true,
-	capri.InfoPath:               true,
-	capri.GitInfoPath:            true,
-	"/api/task-output":           true,
-}
-
-// guestSessionPaths are those whose body carries sessionId at the top level.
-var guestSessionPaths = map[string]bool{
-	capri.UpdatesPath:            true,
-	capri.ActivityPath:           true,
-	"/api/session-running-tasks": true,
-	capri.StatsPath:              true,
-	"/api/session-plan":          true,
-	capri.InfoPath:               true,
-	capri.DetailsPath:            true,
-	capri.UsagePath:              true,
-	capri.GitInfoPath:            true,
-	"/api/subagent/list-running": true,
-	"/api/task-list":             true,
-	"/api/task-output":           true,
+// The guest POST allowlist. Only routes marked withCwd receive the directory
+// from the session grant. Guests can also GET the redacted device status.
+var guestSessionPaths = map[string]struct{ withCwd bool }{
+	capri.UpdatesPath:    {withCwd: true},
+	capri.ActivityPath:   {withCwd: true},
+	capri.StatsPath:      {withCwd: true},
+	capri.GrokPlanPath:   {withCwd: true},
+	capri.InfoPath:       {withCwd: true},
+	capri.GitInfoPath:    {withCwd: true},
+	capri.TaskOutputPath: {withCwd: true},
+	capri.DetailsPath:    {},
+	capri.UsagePath:      {},
 }
 
 // guestStatusAllowlist is what a guest sees of /api/status: the fields the
@@ -74,7 +38,7 @@ var guestSessionPaths = map[string]bool{
 // other sessions' permission cards. The guest's own session state arrives
 // separately as `sessionState` / `pendingInput` (see deriveGuestPending).
 var guestStatusAllowlist = []string{
-	"ready", "busy", "booting", "sessionId", "cwd", "hostId", "hostName",
+	"capabilityVersion", "ready", "busy", "booting", "sessionId", "cwd", "hostId", "hostName",
 	"homeDir", "models", "modes", "configOptions", "agentStartedAt",
 	"permissionMode",
 }
@@ -96,11 +60,7 @@ func deriveGuestPending(reqs []any, sessionID string) (kind string, count int, r
 		if sid, _ := req["sessionId"].(string); sid != sessionID {
 			continue
 		}
-		params, _ := req["params"].(map[string]any)
-		deadline, ok := req["deadlineAt"].(float64)
-		if !ok {
-			deadline, _ = params["deadlineAt"].(float64)
-		}
+		deadline, _ := req["deadlineAt"].(float64)
 		if deadline > 0 && int64(deadline) <= now {
 			continue
 		}
@@ -129,104 +89,54 @@ func deriveGuestPending(reqs []any, sessionID string) (kind string, count int, r
 	return kind, count, oldest
 }
 
-// enforceGuestRelay checks the guest whitelist and rewrites the request body
-// so the target session is always one the token was granted. Returns the
-// (possibly new) body and whether the request may proceed.
-//
-// 子代理子会话：白名单通常只有父会话，而子代理的时间线读的是子会话的
-// updates.jsonl。hub 在 subagent_spawned 时记下父子关系（NoteGuestChild），
-// 这里对「父在白名单里」的子会话参数原样放行（子代理可能用自己 cwd），
-// 其余参数照旧夹到白名单。
+// Rebuild the target from the exact session grant. Child history additionally
+// requires an explicit, recorded parent and inherits only the parent's cwd.
 func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []byte) ([]byte, bool) {
-	if !guestRelayPaths[path] {
+	rule, ok := guestSessionPaths[path]
+	if !ok {
 		return nil, false
-	}
-	if !ident.allowsHost(h, hostID) {
-		return nil, false
-	}
-	if !guestSessionPaths[path] {
-		return body, true
 	}
 	var obj map[string]any
-	if len(bytes.TrimSpace(body)) > 0 {
-		if json.Unmarshal(body, &obj) != nil || obj == nil {
-			obj = map[string]any{}
-		}
-	} else {
-		obj = map[string]any{}
+	if json.Unmarshal(body, &obj) != nil {
+		return nil, false
 	}
 	requested, _ := obj["sessionId"].(string)
+	if requested == "" {
+		return nil, false
+	}
+	grantID := requested
+	if parent, exists := obj["parentSessionId"]; exists {
+		id, _ := parent.(string)
+		if path != capri.UpdatesPath || id == "" || h == nil || h.GuestParentOf(hostID, requested) != id {
+			return nil, false
+		}
+		grantID = id
+	}
+	sid, cwd := ident.sessionFor(hostID, grantID)
+	if sid == "" || path == capri.TaskOutputPath && cwd == "" {
+		return nil, false
+	}
+	// Never forward alternate spellings that Go might decode over the target.
+	target := map[string]any{"sessionId": requested}
+	if rule.withCwd && cwd != "" {
+		target["cwd"] = cwd
+	}
 	switch path {
-	case capri.ActivityPath, "/api/task-list", "/api/subagent/list-running", "/api/session-running-tasks", "/api/task-output":
-		if requested == "" && path != capri.ActivityPath {
-			requested, _ = ident.sessionFor(hostID, "")
-		}
-		if !hub.GuestAllowsSession(ident.asGuestToken(), hostID, requested) {
+	case capri.TaskOutputPath:
+		task, _ := obj["taskId"].(string)
+		if task == "" {
 			return nil, false
 		}
-		target := map[string]any{"sessionId": requested}
-		if path == "/api/task-output" {
-			if task, _ := obj["taskId"].(string); task != "" {
-				target["taskId"] = task
-			} else {
-				return nil, false
-			}
-		}
-		obj = target
+		target["taskId"] = task
 	case capri.UpdatesPath:
-		if parent, _ := obj["parentSessionId"].(string); parent != "" && (h == nil || !hub.GuestAllowsSession(ident.asGuestToken(), hostID, parent) || h.GuestParentOf(hostID, requested) != parent) {
-			return nil, false
-		}
-		history := map[string]any{"sessionId": requested}
 		for _, k := range []string{"offset", "limit", "turnIndex", "detail"} {
 			if v, ok := obj[k]; ok {
-				history[k] = v
+				target[k] = v
 			}
 		}
-		obj = history
-	default:
-		// Build a fresh target. A case variant of cwd/sessionId could otherwise
-		// override the pinned value when decoded into a Go struct.
-		obj = map[string]any{"sessionId": requested}
 	}
-	// 子代理子会话：保留子会话 id，但 cwd 仍夹到白名单（父会话那条），
-	// 别让访客自带的 cwd 参与 host 的路径拼接。host 找不到 (id, cwd) 时会
-	// 按 id 回落到扫描，子代理真实的 cwd 由它自己解析。
-	if path == capri.UpdatesPath && requested != "" && h != nil && h.GuestChildAllowed(ident.asGuestToken(), hostID, requested) {
-		if parent, parentCwd := ident.sessionFor(hostID, h.GuestParentOf(hostID, requested)); parent != "" {
-			_, bodyHasCwd := obj["cwd"]
-			if bodyHasCwd || guestCwdPaths[path] {
-				if parentCwd != "" {
-					obj["cwd"] = parentCwd
-				} else {
-					delete(obj, "cwd")
-				}
-			}
-			out, err := json.Marshal(obj)
-			if err != nil {
-				return nil, false
-			}
-			return out, true
-		}
-	}
-	sid, cwd := ident.sessionFor(hostID, requested)
-	if sid == "" || path == "/api/task-output" && cwd == "" {
-		return nil, false
-	}
-	obj["sessionId"] = sid
-	_, bodyHasCwd := obj["cwd"]
-	if bodyHasCwd || guestCwdPaths[path] {
-		if cwd != "" {
-			obj["cwd"] = cwd
-		} else {
-			delete(obj, "cwd")
-		}
-	}
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return nil, false
-	}
-	return out, true
+	out, err := json.Marshal(target)
+	return out, err == nil
 }
 
 // redactGuestStatus trims a /api/status body to the guest allowlist and
@@ -409,16 +319,14 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 			body = b
 		}
 		if ident.isGuest() {
-			if r.Method != http.MethodPost && !(r.Method == http.MethodGet && r.URL.Path == capri.StatusPath) {
-				writeJSON(w, 403, map[string]bool{"ok": false})
-				return
+			allowed := r.Method == http.MethodGet && r.URL.Path == capri.StatusPath
+			if r.Method == http.MethodPost {
+				body, allowed = enforceGuestRelay(h, ident, hostID, r.URL.Path, body)
 			}
-			next, ok := enforceGuestRelay(h, ident, hostID, r.URL.Path, body)
-			if !ok {
+			if !allowed {
 				writeJSON(w, 403, map[string]any{"ok": false, "error": "访客无权访问该接口"})
 				return
 			}
-			body = next
 		}
 		var opts hub.DispatchOptions
 		if idemKey != "" {
@@ -448,7 +356,7 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 		if ident.isGuest() {
 			guest, ok := h.GuestByID(ident.TokenID)
 			target := relayedSessionID(body)
-			if !ok || !guest.Active(time.Now()) || !guestIdentity(guest).allowsHost(h, hostID) || guestSessionPaths[r.URL.Path] && !hub.GuestAllowsSession(guest, hostID, target) && (r.URL.Path != capri.UpdatesPath || !h.GuestChildAllowed(guest, hostID, target)) {
+			if !ok || !guest.Active(time.Now()) || !guestIdentity(guest).allowsHost(h, hostID) || r.URL.Path != capri.StatusPath && !hub.GuestAllowsSession(guest, hostID, target) && (r.URL.Path != capri.UpdatesPath || !h.GuestChildAllowed(guest, hostID, target)) {
 				writeJSON(w, 403, map[string]bool{"ok": false})
 				return
 			}
@@ -486,8 +394,8 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 				h.NoteHistoryChildren(hostID, relayedSessionID(body), respBody)
 			case capri.ActivityPath:
 				respBody, err = guestActivity(h, hostID, target, respBody)
-			case "/api/task-list", "/api/subagent/list-running", "/api/task-output", "/api/session-running-tasks":
-				respBody, err = guestLegacyActivity(h, hostID, target, r.URL.Path, body, respBody)
+			case capri.TaskOutputPath:
+				respBody, err = guestTaskOutput(target, body, respBody)
 			}
 			if err != nil {
 				writeJSON(w, 502, map[string]bool{"ok": false})

@@ -80,6 +80,7 @@ func (h *Hub) attach(hostID string, epoch, resumeUp, resumeDown uint64, deflate 
 	s.lastFrameAt.Store(time.Now().UnixNano())
 	hs.session = s
 	hs.info.Online = true
+	hs.info.UpgradeRequired = false
 	hs.info.LastSeen = time.Now()
 	// A pending grace-period clear of the gap-pull buffer must not run while
 	// this session is attached.

@@ -92,27 +92,15 @@ func (id identity) defaultHost(h *hub.Hub) string {
 	return h.DefaultHostIDFor(id.hostScope())
 }
 
-// sessionFor resolves the (sessionId, cwd) a guest request must be
-// rewritten to on hostID: the requested session when whitelisted, else the
-// host's first whitelisted session. ("", "") when the host has none.
+// sessionFor looks up an exact grant. Only the initial status projection can
+// request the first session by passing an empty ID.
 func (id identity) sessionFor(hostID, sessionID string) (string, string) {
-	var first *hub.GuestSession
-	for i := range id.Sessions {
-		s := &id.Sessions[i]
-		if s.HostID != hostID {
-			continue
-		}
-		if first == nil {
-			first = s
-		}
-		if sessionID != "" && s.SessionID == sessionID {
+	for _, s := range id.Sessions {
+		if s.HostID == hostID && (sessionID == "" || s.SessionID == sessionID) {
 			return s.SessionID, s.Cwd
 		}
 	}
-	if first == nil {
-		return "", ""
-	}
-	return first.SessionID, first.Cwd
+	return "", ""
 }
 
 // asGuestToken rebuilds the guests.json record shape for subscription

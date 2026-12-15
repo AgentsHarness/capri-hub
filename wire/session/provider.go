@@ -10,44 +10,95 @@ func ExtensionTargetFields() []string {
 	return []string{"sessionId", "session_id", "runtimeId", "sourceSessionId", "cwd", "sourceCwd"}
 }
 
-// ExtensionPaths maps pre-v10 URLs to their public names. The Host mounts
-// both names on the same guarded handler. Only the compatibility layer uses
-// this table. New providers register directly under their own namespace.
-func ExtensionPaths() map[string]string {
-	paths := map[string]string{}
-	for _, path := range []string{
-		"agents", "agents/default", "agents/toggle", "personas", "personas/delete",
-		"settings", "billing", "btw", "recap", "feedback", "session/search",
-		"skills/list", "skills/toggle", "skills/add", "skills/remove", "skills/reset",
-		"skills/config", "skills/refresh-baseline", "hooks/list", "hooks/action", "workflows/list",
-		"mcp/list", "mcp/toggle-tool", "mcp/call", "mcp/read-resource", "mcp/auth-status", "mcp/setup",
-		"fs/list", "fs/read-file", "fs/exists", "fs/write-file", "fs/delete-file",
-		"session/share", "session/state", "sessions/list", "prompt-history", "workspaces/list",
-		"session-summaries/session-list", "session-resolve-worktree-resume", "session-import",
-		"session-repair", "session-rehydrate", "session-add-local-workspace", "session-update-mcp-servers",
-		"git/checkout-commit", "git/checkout-session-head", "git/current-commit", "pr/status",
-		"git/worktree/remove", "git/worktree/apply", "git/worktree/list", "git/worktree/show",
-		"git/worktree/create-from-worktree", "git/worktree/create-from-worktree-sync",
-		"git/worktree/detach", "git/worktree/salvage", "git/worktree/clean-artifacts", "git/worktree/gc",
-		"git/worktree/db/stats", "git/worktree/db/rebuild", "git/worktree/db/path",
-	} {
-		paths["/api/"+path] = ExtensionPrefix + "grok/" + path
-	}
-	for legacy, name := range map[string]string{
-		"agent-restart": "restart", "extensions": "plugins", "session-plan": "plan",
-		"set-mode": "mode/set", "toggle-plan-mode": "mode/toggle-plan", "permissions-reset": "mode/reset",
-		"scheduler-delete": "scheduler/delete", "mcp-add": "mcp/add", "mcp-remove": "mcp/remove",
-		"mcp-toggle": "mcp/toggle", "mcp-auth-trigger": "mcp/auth-trigger",
-		"custom-models": "models/list", "custom-model": "models/upsert", "custom-model-delete": "models/delete",
-		"model-filters": "models/filters", "set-model-filters": "models/set-filters", "set-default-model": "models/set-default",
-	} {
-		paths["/api/"+legacy] = ExtensionPrefix + "grok/" + name
-	}
-	for _, action := range []string{"list", "toggle", "flush", "dream", "rewrite", "forget"} {
-		paths["/api/memory-"+action] = ExtensionPrefix + "grok/memory/" + action
-	}
-	for _, action := range []string{"set", "status", "pause", "resume", "clear"} {
-		paths["/api/goal/"+action] = "/api/host/goal/" + action
-	}
-	return paths
-}
+// Private actions are mounted only under their owning runtime.
+const (
+	GrokAgentsPath                            = "/api/extensions/grok/agents"
+	GrokAgentsDefaultPath                     = "/api/extensions/grok/agents/default"
+	GrokAgentsTogglePath                      = "/api/extensions/grok/agents/toggle"
+	GrokBillingPath                           = "/api/extensions/grok/billing"
+	GrokBtwPath                               = "/api/extensions/grok/btw"
+	GrokFSDeleteFilePath                      = "/api/extensions/grok/fs/delete-file"
+	GrokFSExistsPath                          = "/api/extensions/grok/fs/exists"
+	GrokFSListPath                            = "/api/extensions/grok/fs/list"
+	GrokFSReadFilePath                        = "/api/extensions/grok/fs/read-file"
+	GrokFSWriteFilePath                       = "/api/extensions/grok/fs/write-file"
+	GrokFeedbackPath                          = "/api/extensions/grok/feedback"
+	GrokGitCheckoutCommitPath                 = "/api/extensions/grok/git/checkout-commit"
+	GrokGitCheckoutSessionHeadPath            = "/api/extensions/grok/git/checkout-session-head"
+	GrokGitCurrentCommitPath                  = "/api/extensions/grok/git/current-commit"
+	GrokGitWorktreeApplyPath                  = "/api/extensions/grok/git/worktree/apply"
+	GrokGitWorktreeCleanArtifactsPath         = "/api/extensions/grok/git/worktree/clean-artifacts"
+	GrokGitWorktreeCreateFromWorktreePath     = "/api/extensions/grok/git/worktree/create-from-worktree"
+	GrokGitWorktreeCreateFromWorktreeSyncPath = "/api/extensions/grok/git/worktree/create-from-worktree-sync"
+	GrokGitWorktreeDBPathPath                 = "/api/extensions/grok/git/worktree/db/path"
+	GrokGitWorktreeDBRebuildPath              = "/api/extensions/grok/git/worktree/db/rebuild"
+	GrokGitWorktreeDBStatsPath                = "/api/extensions/grok/git/worktree/db/stats"
+	GrokGitWorktreeDetachPath                 = "/api/extensions/grok/git/worktree/detach"
+	GrokGitWorktreeGCPath                     = "/api/extensions/grok/git/worktree/gc"
+	GrokGitWorktreeListPath                   = "/api/extensions/grok/git/worktree/list"
+	GrokGitWorktreeRemovePath                 = "/api/extensions/grok/git/worktree/remove"
+	GrokGitWorktreeSalvagePath                = "/api/extensions/grok/git/worktree/salvage"
+	GrokGitWorktreeShowPath                   = "/api/extensions/grok/git/worktree/show"
+	GrokHooksActionPath                       = "/api/extensions/grok/hooks/action"
+	GrokHooksListPath                         = "/api/extensions/grok/hooks/list"
+	GrokMCPAddPath                            = "/api/extensions/grok/mcp/add"
+	GrokMCPAuthStatusPath                     = "/api/extensions/grok/mcp/auth-status"
+	GrokMCPAuthTriggerPath                    = "/api/extensions/grok/mcp/auth-trigger"
+	GrokMCPCallPath                           = "/api/extensions/grok/mcp/call"
+	GrokMCPListPath                           = "/api/extensions/grok/mcp/list"
+	GrokMCPReadResourcePath                   = "/api/extensions/grok/mcp/read-resource"
+	GrokMCPRemovePath                         = "/api/extensions/grok/mcp/remove"
+	GrokMCPSetupPath                          = "/api/extensions/grok/mcp/setup"
+	GrokMCPTogglePath                         = "/api/extensions/grok/mcp/toggle"
+	GrokMCPToggleToolPath                     = "/api/extensions/grok/mcp/toggle-tool"
+	GrokMemoryDreamPath                       = "/api/extensions/grok/memory/dream"
+	GrokMemoryFlushPath                       = "/api/extensions/grok/memory/flush"
+	GrokMemoryForgetPath                      = "/api/extensions/grok/memory/forget"
+	GrokMemoryListPath                        = "/api/extensions/grok/memory/list"
+	GrokMemoryRewritePath                     = "/api/extensions/grok/memory/rewrite"
+	GrokMemoryTogglePath                      = "/api/extensions/grok/memory/toggle"
+	GrokModeResetPath                         = "/api/extensions/grok/mode/reset"
+	GrokModeSetPath                           = "/api/extensions/grok/mode/set"
+	GrokModeTogglePlanPath                    = "/api/extensions/grok/mode/toggle-plan"
+	GrokModelsDeletePath                      = "/api/extensions/grok/models/delete"
+	GrokModelsFiltersPath                     = "/api/extensions/grok/models/filters"
+	GrokModelsListPath                        = "/api/extensions/grok/models/list"
+	GrokModelsSetDefaultPath                  = "/api/extensions/grok/models/set-default"
+	GrokModelsSetFiltersPath                  = "/api/extensions/grok/models/set-filters"
+	GrokModelsUpsertPath                      = "/api/extensions/grok/models/upsert"
+	GrokPRStatusPath                          = "/api/extensions/grok/pr/status"
+	GrokPersonasPath                          = "/api/extensions/grok/personas"
+	GrokPersonasDeletePath                    = "/api/extensions/grok/personas/delete"
+	GrokPlanPath                              = "/api/extensions/grok/plan"
+	GrokPluginsPath                           = "/api/extensions/grok/plugins"
+	GrokPromptHistoryPath                     = "/api/extensions/grok/prompt-history"
+	GrokRecapPath                             = "/api/extensions/grok/recap"
+	GrokRestartPath                           = "/api/extensions/grok/restart"
+	GrokSchedulerDeletePath                   = "/api/extensions/grok/scheduler/delete"
+	GrokSessionAddLocalWorkspacePath          = "/api/extensions/grok/session-add-local-workspace"
+	GrokSessionImportPath                     = "/api/extensions/grok/session-import"
+	GrokSessionRehydratePath                  = "/api/extensions/grok/session-rehydrate"
+	GrokSessionRepairPath                     = "/api/extensions/grok/session-repair"
+	GrokSessionResolveWorktreeResumePath      = "/api/extensions/grok/session-resolve-worktree-resume"
+	GrokSessionSearchPath                     = "/api/extensions/grok/session/search"
+	GrokSessionSharePath                      = "/api/extensions/grok/session/share"
+	GrokSessionStatePath                      = "/api/extensions/grok/session/state"
+	GrokSessionSummariesSessionListPath       = "/api/extensions/grok/session-summaries/session-list"
+	GrokSessionUpdateMCPServersPath           = "/api/extensions/grok/session-update-mcp-servers"
+	GrokSessionsListPath                      = "/api/extensions/grok/sessions/list"
+	GrokSettingsPath                          = "/api/extensions/grok/settings"
+	GrokSkillsAddPath                         = "/api/extensions/grok/skills/add"
+	GrokSkillsConfigPath                      = "/api/extensions/grok/skills/config"
+	GrokSkillsListPath                        = "/api/extensions/grok/skills/list"
+	GrokSkillsRefreshBaselinePath             = "/api/extensions/grok/skills/refresh-baseline"
+	GrokSkillsRemovePath                      = "/api/extensions/grok/skills/remove"
+	GrokSkillsResetPath                       = "/api/extensions/grok/skills/reset"
+	GrokSkillsTogglePath                      = "/api/extensions/grok/skills/toggle"
+	GrokWorkflowsListPath                     = "/api/extensions/grok/workflows/list"
+	GrokWorkspacesListPath                    = "/api/extensions/grok/workspaces/list"
+	HostGoalClearPath                         = "/api/host/goal/clear"
+	HostGoalPausePath                         = "/api/host/goal/pause"
+	HostGoalResumePath                        = "/api/host/goal/resume"
+	HostGoalSetPath                           = "/api/host/goal/set"
+	HostGoalStatusPath                        = "/api/host/goal/status"
+)

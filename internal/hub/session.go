@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
 // Transport is one attached host link. The session calls Recv from a single
@@ -261,6 +262,18 @@ func (h *Hub) serveHost(expected string, t Transport) wire.CloseReason {
 		return wire.CloseAuth
 	}
 
+	if hello.Caps.CapabilityVersion < capri.CapabilityVersion {
+		// Only an authenticated, disconnected device may publish this state.
+		// A stale connection cannot displace a working session.
+		h.mu.Lock()
+		if hs := h.hosts[hostID]; hs != nil && hs.session == nil && !hs.info.UpgradeRequired {
+			hs.info.UpgradeRequired = true
+			h.broadcast(hostsChanged())
+		}
+		h.mu.Unlock()
+		log.Printf("[capri-hub] host %s: session API v%d requires v%d or newer", hostID, hello.Caps.CapabilityVersion, capri.CapabilityVersion)
+		return wire.CloseProtocol
+	}
 	deflate := hello.Caps.Deflate
 	if ds, ok := t.(deflateSetter); ok {
 		ds.SetDeflate(deflate)

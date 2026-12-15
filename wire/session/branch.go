@@ -6,7 +6,7 @@ const (
 	WorktreeResumePath = "/api/git/worktree/resume-session"
 )
 
-//capri:since 5
+//capri:capability
 const (
 	WorktreeResume     = "worktreeResume"
 	Clone              = "clone"

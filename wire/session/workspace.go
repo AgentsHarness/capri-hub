@@ -10,12 +10,8 @@ const (
 	GitLogPath           = "/api/git/log"
 )
 
-//capri:since 0
-const (
-	FileReferences   = "fileReferences" // explicit false disables @ insertion
-	LegacyFileSearch = "fileSearch"
-	LegacyGitDiff    = "gitDiff"
-)
+//capri:capability
+const FileReferences = "fileReferences"
 
 type WorkspaceCapabilities struct {
 	Version       int  `json:"version"`

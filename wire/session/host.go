@@ -23,9 +23,10 @@ type SessionConfig struct {
 
 // Status is a snapshot for GET /api/status and SSE hello.
 type Status struct {
-	Workspace        *WorkspaceCapabilities `json:"workspace,omitempty"`
-	Runtimes         []RuntimeInfo          `json:"runtimes,omitempty"`
-	DefaultRuntimeID string                 `json:"defaultRuntimeId,omitempty"`
+	CapabilityVersion int                    `json:"capabilityVersion"`
+	Workspace         *WorkspaceCapabilities `json:"workspace,omitempty"`
+	Runtimes          []RuntimeInfo          `json:"runtimes,omitempty"`
+	DefaultRuntimeID  string                 `json:"defaultRuntimeId,omitempty"`
 	// Ready means at least one runtime is usable. Lazy drivers can be ready
 	// before the first session starts a process.
 	Ready     bool   `json:"ready"`
@@ -130,30 +131,31 @@ type FSCaps struct {
 }
 
 type PendingReq struct {
-	InteractionKind string `json:"interactionKind,omitempty"`
-	// PermissionMeta selects the rich scope card and its pre-v10 response path.
+	InteractionKind string `json:"interactionKind"`
+	// PermissionMeta selects a permission card with provider-specific scopes.
 	PermissionMeta bool `json:"permissionMeta,omitempty"`
 	// Unix milliseconds. Zero on a typed request means no Host deadline.
 	DeadlineAt int64          `json:"deadlineAt,omitempty"`
 	RequestID  string         `json:"requestId"`
-	Method     string         `json:"method"`
+	Method     string         `json:"method,omitempty"`
 	Params     map[string]any `json:"params,omitempty"`
-	// SessionID: owning session (multi-session clients filter pending on
-	// switch/resume; absent on very old hosts).
-	SessionID string `json:"sessionId,omitempty"`
+	SessionID  string         `json:"sessionId"`
 	// ReceivedAt: unix ms when the host took the request off the agent
 	// pipe. The same stamp rides the live client_request broadcast and the
 	// pendingRequests snapshot, so every tab / device / reconnect counts the
 	// ask_user_question (and permission) budget from ONE origin instead of
 	// from whenever it happened to first see the request.
-	ReceivedAt int64 `json:"receivedAt,omitempty"`
+	ReceivedAt int64 `json:"receivedAt"`
 }
 
 // Event preserves the same identity, timing and payload as the snapshot.
 func (r PendingReq) Event() Event {
 	e := Event{"type": "client_request", "sessionId": r.SessionID, "requestId": r.RequestID,
-		"method": r.Method, "params": r.Params, "receivedAt": r.ReceivedAt,
+		"params": r.Params, "receivedAt": r.ReceivedAt,
 		"interactionKind": r.InteractionKind, "deadlineAt": r.DeadlineAt}
+	if r.Method != "" {
+		e["method"] = r.Method
+	}
 	if r.PermissionMeta {
 		e["permissionMeta"] = true
 	}

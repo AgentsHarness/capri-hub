@@ -19,11 +19,10 @@ type PermissionScope struct {
 	IsGlob       bool     `json:"isGlob,omitempty"`
 }
 
-// ValidEnvelope permits the old untyped shape, but a typed response always
-// requires the original session and timestamp, even for a cancellation.
+// ValidEnvelope binds every reply, including cancellation, to one live card.
 func (r ClientResponse) ValidEnvelope() bool {
-	return r.RequestID != "" && (r.Result != nil) != (r.Error != "") &&
-		(r.InteractionKind == "" || r.SessionID != "" && r.ReceivedAt > 0)
+	return r.SessionID != "" && r.RequestID != "" && r.ReceivedAt > 0 && r.InteractionKind != "" &&
+		(r.Result != nil) != (r.Error != "")
 }
 
 // InteractionTool recognizes private interaction payloads even when a page

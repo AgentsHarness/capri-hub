@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
 // fakeTransport is the host end of one session link. Recv is unblocked by
@@ -211,7 +212,7 @@ func dialFakeHostFull(t *testing.T, h *Hub, hostID string, epoch, resumeUp, resu
 		Epoch:  epoch,
 		Token:  token,
 		Resume: &wire.Resume{Up: resumeUp, Down: resumeDown},
-		Caps:   &wire.Caps{TransportUnits: true},
+		Caps:   &wire.Caps{TransportUnits: true, CapabilityVersion: capri.CapabilityVersion},
 	}))
 	fh.ack = fh.recvType(wire.TypeHelloAck, 5*time.Second)
 	if got := fh.ack.Epoch; got != epoch {

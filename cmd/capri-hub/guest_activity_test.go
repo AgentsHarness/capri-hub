@@ -58,12 +58,12 @@ func TestGuestActivityPinnedAndProjected(t *testing.T) {
 }
 
 func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
-	for _, path := range []string{capri.UpdatesPath, "/api/subagent/list-running"} {
+	for _, path := range []string{capri.UpdatesPath, capri.ActivityPath} {
 		t.Run(path, func(t *testing.T) {
 			f := newGuestFixture(t)
 			body := `{"ok":true,"updates":[{"params":{"sessionId":"s1","update":{"sessionUpdate":"subagent_spawned","agentAddress":"secret","subagentId":"action","childSessionId":"child"}}}]}`
 			if path != capri.UpdatesPath {
-				body = `{"ok":true,"result":{"result":{"subagents":[{"parentSessionId":"s1","subagentId":"action","childSessionId":"child","agentAddress":"secret"}]}}}`
+				body = `{"ok":true,"result":{"sessionId":"s1","subagents":{"state":"ok","items":[{"parentSessionId":"s1","subagentId":"action","childSessionId":"child","agentAddress":"secret"}]}}}`
 			}
 			f.host1.respond(path, json.RawMessage(body))
 			res, data := f.do(t, f.guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "s1"})
@@ -74,14 +74,14 @@ func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
 		})
 	}
 	var raw map[string]any
-	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"worker","available":true,"capabilityVersion":8,"capabilities":{"taskList":true,"taskKill":true}},{"id":"private"}]}`), &raw); err != nil {
+	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"worker","available":true,"capabilityVersion":11,"capabilities":{"taskList":true,"taskKill":true}},{"id":"private"}]}`), &raw); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"worker", ""} {
 		out := map[string]any{}
 		guestActivityCatalog(raw, out, id)
 		data, _ := json.Marshal(out)
-		if strings.Contains(string(data), "private") || strings.Contains(string(data), "taskKill") || strings.Contains(string(data), "taskList") != (id != "") || out["guestActivity"] != true {
+		if strings.Contains(string(data), "private") || strings.Contains(string(data), "taskKill") || strings.Contains(string(data), "taskList") != (id != "") {
 			t.Fatal(string(data))
 		}
 	}
@@ -89,7 +89,7 @@ func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
 
 func TestGuestIgnoresPrivateAndUnknownExtensions(t *testing.T) {
 	var raw map[string]any
-	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"sample","available":true,"capabilityVersion":9,"capabilities":{"taskList":true,"grokExtensions":true,"grok.memory":true,"host.goal.manage":true,"future.action":true}}]}`), &raw); err != nil {
+	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"sample","available":true,"capabilityVersion":11,"capabilities":{"taskList":true,"grokExtensions":true,"grok.memory":true,"host.goal.manage":true,"future.action":true}}]}`), &raw); err != nil {
 		t.Fatal(err)
 	}
 	out := map[string]any{}

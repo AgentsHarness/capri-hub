@@ -71,7 +71,7 @@ func TestRelayExtensionTarget(t *testing.T) {
 
 func TestGuestCannotRelayProviderOrGoal(t *testing.T) {
 	f := newGuestFixture(t)
-	for _, path := range []string{"/api/extensions", "/api/extensions/grok/agents", "/api/extensions/grok/plan", "/api/host/goal/status", "/api/host/goal/set"} {
+	for _, path := range []string{"/api/extensions", "/api/extensions/grok/agents", "/api/session-plan", "/api/host/goal/status", "/api/host/goal/set"} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			res, _ := f.do(t, f.guest.Token, method, path+"?host=h1&sessionId=s1", map[string]string{"sessionId": "s1"})
 			if res.StatusCode != http.StatusForbidden {

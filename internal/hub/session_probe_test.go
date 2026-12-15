@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
 // TestSessionProbeAckKeepsSessionAlive: after silence the hub probes; each
@@ -130,6 +131,33 @@ func TestSessionHelloRequiresTransportUnits(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("session did not close")
+	}
+}
+
+func TestRejectOldHostBeforeAttachment(t *testing.T) {
+	h := NewWithDir("")
+	testPair(t, h, "h1", "H1")
+	h.mu.Lock()
+	token := h.hosts["h1"].token
+	h.mu.Unlock()
+	for _, version := range []int{0, capri.CapabilityVersion - 1} {
+		ft := newFakeTransport()
+		frame, err := wire.Encode(wire.NewHello(wire.Hello{Epoch: 1, Token: token, Resume: &wire.Resume{},
+			Caps: &wire.Caps{TransportUnits: true, RelayAck: true, CapabilityVersion: version}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { ft.inbox <- frame }()
+		if reason := h.ServeHost("h1", ft); reason != wire.CloseProtocol {
+			t.Fatalf("v%d: %s", version, reason)
+		}
+		if info := h.ListHosts()[0]; info.Online || !info.UpgradeRequired {
+			t.Fatalf("v%d: %+v", version, info)
+		}
+	}
+	dialFakeHost(t, h, "h1", 1)
+	if info := h.ListHosts()[0]; !info.Online || info.UpgradeRequired {
+		t.Fatalf("upgraded host: %+v", info)
 	}
 }
 

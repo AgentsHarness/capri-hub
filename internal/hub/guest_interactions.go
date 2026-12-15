@@ -17,7 +17,7 @@ func GuestInteractionKind(req map[string]any) string {
 		kind, _ = params["interactionKind"].(string)
 	}
 	switch kind {
-	case "permission", "question", "questions", "input", "editor", "plan", "folder_trust", "diff_review", "mcp_elicit":
+	case "permission", "select", "question", "questions", "input", "editor", "plan", "folder_trust", "diff_review", "mcp_elicit":
 		return kind
 	case "":
 		method, _ := req["method"].(string)

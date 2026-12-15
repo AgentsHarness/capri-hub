@@ -7,14 +7,9 @@ const (
 	TaskKillPath           = "/api/task-kill"
 	TaskOutputPath         = "/api/task-output"
 	TerminalBackgroundPath = "/api/terminal/background"
-
-	// Compatibility reads for clients or Hosts predating activity snapshots.
-	RunningTasksPath = "/api/session-running-tasks"
-	TaskListPath     = "/api/task-list"
-	SubagentListPath = "/api/subagent/list-running"
 )
 
-//capri:since 8
+//capri:capability
 const (
 	TaskList           = "taskList"
 	SubagentList       = "subagentList"
@@ -61,6 +56,16 @@ type ActivityTask struct {
 	Description string `json:"description,omitempty"`
 	Running     bool   `json:"running"`
 	Failed      bool   `json:"failed,omitempty"`
+}
+
+type TaskKillResult struct {
+	TaskID  string `json:"taskId"`
+	Outcome string `json:"outcome"`
+}
+
+func (r TaskKillResult) ValidFor(taskID string) bool {
+	return taskID != "" && r.TaskID == taskID &&
+		(r.Outcome == "killed" || r.Outcome == "already_exited" || r.Outcome == "not_found")
 }
 
 type ActivityProcess struct {

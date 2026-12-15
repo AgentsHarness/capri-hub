@@ -10,9 +10,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,7 +45,7 @@ func main() {
 
 func generate(dir string) ([]byte, error) {
 	paths := map[string]string{}
-	since := map[string]int{}
+	capabilities := map[string]struct{}{}
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return nil, err
@@ -61,18 +63,18 @@ func generate(dir string) ([]byte, error) {
 			if !ok || group.Tok != token.CONST {
 				continue
 			}
-			if err := collect(group, paths, since); err != nil {
+			if err := collect(group, paths, capabilities); err != nil {
 				return nil, fmt.Errorf("%s: %w", file, err)
 			}
 		}
 	}
-	if len(paths) == 0 || len(since) == 0 {
+	if len(paths) == 0 || len(capabilities) == 0 {
 		return nil, fmt.Errorf("missing contract, run from wire/session")
 	}
 	dependencies := map[string]string{}
-	for key := range since {
+	for key := range capabilities {
 		if base := session.NativeExtensionDependency(key); base != "" {
-			if _, ok := since[base]; !ok {
+			if _, ok := capabilities[base]; !ok {
 				return nil, fmt.Errorf("%s requires unknown capability %s", key, base)
 			}
 			dependencies[key] = base
@@ -93,14 +95,9 @@ func generate(dir string) ([]byte, error) {
 		}
 		fmt.Fprintf(&b, "export const %s = %s as const\n\n", name, data)
 	}
-	write("PROTOCOL_SINCE", map[string]int{
-		"unifiedResponse": session.UnifiedResponseVersion,
-		"providerPaths":   session.ProviderPathsVersion,
-	})
 	write("SESSION_PATH", paths)
-	write("EXTENSION_PATH", session.ExtensionPaths())
-	write("CAPABILITY_SINCE", since)
-	b.WriteString("export type Capability = keyof typeof CAPABILITY_SINCE\n")
+	write("CAPABILITIES", slices.Sorted(maps.Keys(capabilities)))
+	b.WriteString("export type Capability = typeof CAPABILITIES[number]\n")
 	b.WriteString("export type ExtensionKey = Extract<Capability, `${string}.${string}`>\n\n")
 	write("EXTENSION_REQUIRES", dependencies)
 	b.WriteString("export type WorkspaceCapabilities = {\n  version: number\n")
@@ -116,24 +113,15 @@ func generate(dir string) ([]byte, error) {
 
 // Only *Path literals and tagged capability groups are part of this export.
 // Other wire strings (rewind modes, detail levels, etc.) are not grants.
-func collect(group *ast.GenDecl, paths map[string]string, since map[string]int) error {
-	version := -1
-	if group.Doc != nil {
-		for _, comment := range group.Doc.List {
-			if raw, ok := strings.CutPrefix(comment.Text, "//capri:since"); ok {
-				v, err := strconv.Atoi(strings.TrimSpace(raw))
-				if err != nil || v < 0 || v > session.CapabilityVersion {
-					return fmt.Errorf("invalid catalog version %q", raw)
-				}
-				version = v
-			}
-		}
-	}
+func collect(group *ast.GenDecl, paths map[string]string, capabilities map[string]struct{}) error {
+	capability := group.Doc != nil && slices.ContainsFunc(group.Doc.List, func(comment *ast.Comment) bool {
+		return comment.Text == "//capri:capability"
+	})
 	for _, spec := range group.Specs {
 		s := spec.(*ast.ValueSpec)
 		name := s.Names[0].Name
 		path, isPath := strings.CutSuffix(name, "Path")
-		if !isPath && version < 0 {
+		if !isPath && !capability {
 			continue
 		}
 		if len(s.Names) != 1 || len(s.Values) != 1 {
@@ -149,10 +137,10 @@ func collect(group *ast.GenDecl, paths map[string]string, since map[string]int) 
 		}
 		if isPath {
 			paths[path] = value
-		} else if _, duplicate := since[value]; duplicate {
+		} else if _, duplicate := capabilities[value]; duplicate {
 			return fmt.Errorf("duplicate capability %s", value)
 		} else {
-			since[value] = version
+			capabilities[value] = struct{}{}
 		}
 	}
 	return nil

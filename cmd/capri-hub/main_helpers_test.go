@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,7 +46,7 @@ func dialHostWithToken(t *testing.T, ctx context.Context, srv *httptest.Server, 
 	hello, _ := json.Marshal(map[string]any{
 		"v": 3, "type": "hello", "epoch": epoch, "token": token,
 		"resume": map[string]any{"up": 0, "down": 0},
-		"caps":   map[string]any{"transportUnits": true},
+		"caps":   map[string]any{"transportUnits": true, "capabilityVersion": capri.CapabilityVersion},
 	})
 	if err := conn.Write(ctx, websocket.MessageText, hello); err != nil {
 		t.Fatalf("host hello %s: %v", hostID, err)

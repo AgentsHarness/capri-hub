@@ -108,9 +108,13 @@ Both transports use one shape: the host writes `hello` as the first frame.
 ```json
 {"v":3,"type":"hello","epoch":7,"token":"...",
  "resume":{"up":41,"down":17},
- "caps":{"deflate":true,"transportUnits":true,"relayAck":true}}
+ "caps":{"capabilityVersion":11,"deflate":true,"transportUnits":true,"relayAck":true}}
 ```
 
+- `caps.capabilityVersion` declares the Host session API version. After
+  authentication, the hub rejects missing versions and versions below 11
+  before attaching the session. An offline device reports `upgradeRequired`
+  until a supported Host connects. The framing version remains 3.
 - `resume.up`: on a new epoch, the retired high-water mark (the last event
   seq that existed before this session; the first live event is
   `resume.up + 1`). On a same-epoch resume it is the highest up-seq the

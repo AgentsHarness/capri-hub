@@ -186,8 +186,9 @@ type Event map[string]any
 // checks — browsers must not subtract LastSeen from their own clock because
 // the two machines' clocks are independent (and may be skewed by minutes).
 type HostInfo struct {
-	HostID   string `json:"hostId"`
-	HostName string `json:"hostName"`
+	UpgradeRequired bool   `json:"upgradeRequired,omitempty"`
+	HostID          string `json:"hostId"`
+	HostName        string `json:"hostName"`
 	// OwnerID is the user record that paired this host ("root" for the
 	// deployment admin). The browser-facing handlers filter on it; the
 	// field itself is harmless to expose because callers only ever see

@@ -144,9 +144,10 @@ type Resume struct {
 // Caps is the capability offer/echo. A bit is only usable after the hub echoes
 // it in hello_ack.
 type Caps struct {
-	Deflate        bool `json:"deflate,omitempty"`
-	TransportUnits bool `json:"transportUnits,omitempty"`
-	RelayAck       bool `json:"relayAck,omitempty"`
+	CapabilityVersion int  `json:"capabilityVersion,omitempty"` // Host session API offered in hello
+	Deflate           bool `json:"deflate,omitempty"`
+	TransportUnits    bool `json:"transportUnits,omitempty"`
+	RelayAck          bool `json:"relayAck,omitempty"`
 }
 
 // RelayAck is one entry of the hub's per-request acknowledgement table. Chunk

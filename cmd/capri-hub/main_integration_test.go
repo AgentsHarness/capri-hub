@@ -16,6 +16,7 @@ import (
 
 	"github.com/AgentsHarness/capri-hub/internal/hub"
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"github.com/coder/websocket"
 	"github.com/quic-go/quic-go"
 )
@@ -223,7 +224,7 @@ func TestIntegrationQUICHostAuthAndEvent(t *testing.T) {
 	helloFrame, _ := json.Marshal(map[string]any{
 		"v": 3, "type": "hello", "epoch": 6001, "token": tok,
 		"resume": map[string]any{"up": 0, "down": 0},
-		"caps":   map[string]any{"transportUnits": true},
+		"caps":   map[string]any{"transportUnits": true, "capabilityVersion": capri.CapabilityVersion},
 	})
 	if err := writeFrame(helloFrame); err != nil {
 		t.Fatal(err)
@@ -367,7 +368,7 @@ func TestIntegrationSupersededHostConnIgnoredAndDropped(t *testing.T) {
 		hello, _ := json.Marshal(map[string]any{
 			"v": 3, "type": "hello", "epoch": epoch, "token": pairRes.Token,
 			"resume": map[string]any{"up": 0, "down": 0},
-			"caps":   map[string]any{"transportUnits": true},
+			"caps":   map[string]any{"transportUnits": true, "capabilityVersion": capri.CapabilityVersion},
 		})
 		if err := c.Write(ctx, websocket.MessageText, hello); err != nil {
 			t.Fatalf("%s hello write: %v", name, err)

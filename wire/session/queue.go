@@ -14,7 +14,7 @@ const (
 // Queue ownership and operations are independent. Steer and FollowUp opt
 // into busy prompt delivery. Interject is a separate text-only request.
 //
-//capri:since 6
+//capri:capability
 const (
 	Steer                    = "steer"
 	FollowUp                 = "followUp"
@@ -29,7 +29,7 @@ const (
 	NativeFollowUpPreference = "nativeFollowUpPreference"
 )
 
-// QueueRequest keeps IDs opaque and distinguishes an omitted legacy version
+// QueueRequest keeps IDs opaque and distinguishes an omitted revision
 // from version zero on the first native edit.
 type QueueRequest struct {
 	Target

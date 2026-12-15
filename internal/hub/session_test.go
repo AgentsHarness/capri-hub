@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
 func TestHandoverOnlyAcknowledgesBufferedEvents(t *testing.T) {
@@ -89,7 +90,7 @@ func TestSessionHandshake(t *testing.T) {
 		Epoch:  42,
 		Token:  token,
 		Resume: &wire.Resume{Up: 7, Down: 3},
-		Caps:   &wire.Caps{Deflate: true, TransportUnits: true},
+		Caps:   &wire.Caps{Deflate: true, TransportUnits: true, CapabilityVersion: capri.CapabilityVersion},
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +159,7 @@ func TestSessionAuthRejects(t *testing.T) {
 	}{
 		{
 			name:   "bad token",
-			first:  wire.NewHello(wire.Hello{Epoch: 1, Token: "nope", Resume: &wire.Resume{}, Caps: &wire.Caps{TransportUnits: true}}),
+			first:  wire.NewHello(wire.Hello{Epoch: 1, Token: "nope", Resume: &wire.Resume{}, Caps: &wire.Caps{TransportUnits: true, CapabilityVersion: capri.CapabilityVersion}}),
 			expect: wire.CloseAuth,
 		},
 		{
@@ -183,10 +184,10 @@ func TestSessionAuthRejects(t *testing.T) {
 			first := tc.first
 			switch tc.name {
 			case "host mismatch":
-				first = wire.NewHello(wire.Hello{Epoch: 1, Token: token, Resume: &wire.Resume{}, Caps: &wire.Caps{TransportUnits: true}})
+				first = wire.NewHello(wire.Hello{Epoch: 1, Token: token, Resume: &wire.Resume{}, Caps: &wire.Caps{TransportUnits: true, CapabilityVersion: capri.CapabilityVersion}})
 				go func() { h.ServeHost("other", ft) }()
 			case "bad token":
-				first = wire.NewHello(wire.Hello{Epoch: 1, Token: "nope", Resume: &wire.Resume{}, Caps: &wire.Caps{TransportUnits: true}})
+				first = wire.NewHello(wire.Hello{Epoch: 1, Token: "nope", Resume: &wire.Resume{}, Caps: &wire.Caps{TransportUnits: true, CapabilityVersion: capri.CapabilityVersion}})
 				go func() { h.ServeHost("", ft) }()
 			default:
 				go func() { h.ServeHost("", ft) }()

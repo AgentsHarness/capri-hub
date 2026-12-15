@@ -2,13 +2,12 @@ package session
 
 // Capability keys are additive. An absent key means the client must not
 // assume support. The wire map stays open for agent-specific extensions.
-// Mark each capability group with the first authoritative catalog version
-// for ./gen. Version zero denotes legacy or opt-out flags.
+// Mark exported capability groups for the TypeScript generator.
 //
-//capri:since 1
+//capri:capability
 const Compact = "compact"
 
-//capri:since 2
+//capri:capability
 const (
 	ModelCatalogCap = "modelCatalog"
 	ModelPreference = "modelPreference"
@@ -17,13 +16,10 @@ const (
 	ModelPreview    = "modelPreview"
 )
 
-//capri:since 3
-const (
-	Commands       = "commands"
-	GrokExtensions = "grokExtensions"
-)
+//capri:capability
+const Commands = "commands"
 
-//capri:since 4
+//capri:capability
 const (
 	SessionInfo     = "sessionInfo"
 	SessionStats    = "sessionStats"
@@ -32,40 +28,22 @@ const (
 	ContextUsageCap = "contextUsage"
 )
 
-//capri:since 7
+//capri:capability
 const (
 	InteractiveQuestions = "interactiveQuestions"
 	ClientResponseCap    = "clientResponse"
 )
 
-//capri:since 9
+//capri:capability
 const (
 	Images      = "images"
 	Permissions = "permissions"
 )
 
-// Version 1 makes Compact authoritative on every runtime in the catalog.
-// Version 2 adds authoritative modelCatalog, modelPreview, modelSwitch,
-// reasoningEffort and modelPreference. A session catalog can narrow them.
-// Version 3 makes commands and grokExtensions authoritative independently.
-// Version 4 covers sessionInfo, sessionStats, contextUsage, sessionUsage and
-// provider billing. Billing always requires an explicit opt-in.
-// Version 5 covers the independent branch, rewind and worktreeResume keys.
-// Version 6 covers busy prompt behavior, queue ownership and each queue action.
-// Version 7 covers scoped interaction responses, independently of whether
-// a runtime installs a tool-approval policy or offers a permission mode.
-// Version 8 independently negotiates activity sources and controls.
-// Version 9 negotiates named provider reads and mutations, native goal
-// controls, shell, literal slash quoting and image handshake requirements.
-// Version 10 accepts all interaction replies at RespondPath and exposes
-// provider-owned actions under /api/extensions/{provider}/.
-const CapabilityVersion = 10
-
-// Keep these cutovers stable as subsequent catalogs add capabilities.
-const (
-	UnifiedResponseVersion = 10
-	ProviderPathsVersion   = 10
-)
+// CapabilityVersion is the Host session protocol level, independent of the
+// transport frame version. Version 11 requires explicit grants, scoped
+// interactions, and a single canonical route for each action.
+const CapabilityVersion = 11
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.
@@ -105,8 +83,8 @@ type CatalogModel struct {
 	ReasoningEfforts       []string       `json:"reasoningEfforts,omitempty"`
 }
 
-// EffortOptions preserves provider labels and aliases. ReasoningEfforts
-// remains the list of canonical wire values for older clients.
+// EffortOptions adds provider labels and aliases to the canonical values
+// listed in ReasoningEfforts.
 type EffortOption struct {
 	ID      string `json:"id,omitempty"`
 	Value   string `json:"value"`

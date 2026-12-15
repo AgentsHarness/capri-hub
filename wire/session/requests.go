@@ -6,6 +6,8 @@ const (
 	EventsPath        = "/events"
 	StatusPath        = "/api/status"
 	RuntimesPath      = "/api/runtimes"
+	HostConfigPath    = "/api/host/config"
+	DetectRuntimePath = "/api/host/detect-runtime"
 	RuntimeModelsPath = "/api/runtime-models"
 	CommandsPath      = "/api/session/commands"
 	CreatePath        = "/api/session"
@@ -52,7 +54,7 @@ type UpdatesRequest struct {
 }
 
 type PromptRequest struct {
-	SessionID string         `json:"sessionId,omitempty"`
+	SessionID string         `json:"sessionId"`
 	Blocks    []ContentBlock `json:"blocks"`
 	PromptOpts
 }
@@ -70,8 +72,7 @@ type ReportRequest struct {
 }
 
 type CancelRequest struct {
-	// Optional: target session (defaults to the active session).
-	SessionID string `json:"sessionId,omitempty"`
+	SessionID string `json:"sessionId"`
 	// Optional session/cancel `_meta` seeds (grok reads them at
 	// acp_agent.rs:2079-2108): cancelTrigger ("esc"|"ctrl_c"),
 	// cancelSubagents (default true), rewindIfNoOutput / rewindIfPristine.
@@ -82,13 +83,12 @@ type CancelRequest struct {
 	RewindIfPristine *bool  `json:"rewindIfPristine,omitempty"`
 }
 
-// ClientResponse echoes the identity and kind from PendingReq. Before v10
-// clients omitted interactionKind and could send just the opaque request ID.
+// ClientResponse echoes the complete identity and kind from PendingReq.
 type ClientResponse struct {
-	SessionID       string         `json:"sessionId,omitempty"`
-	ReceivedAt      int64          `json:"receivedAt,omitempty"`
+	SessionID       string         `json:"sessionId"`
+	ReceivedAt      int64          `json:"receivedAt"`
 	RequestID       string         `json:"requestId"`
-	InteractionKind string         `json:"interactionKind,omitempty"`
+	InteractionKind string         `json:"interactionKind"`
 	Result          map[string]any `json:"result,omitempty"`
 	Error           string         `json:"error,omitempty"`
 }
@@ -98,5 +98,5 @@ type SetModelRequest struct {
 	ModelID         string `json:"modelId"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	ContextWindow   uint64 `json:"contextWindow,omitempty"`
-	SessionID       string `json:"sessionId,omitempty"`
+	SessionID       string `json:"sessionId"`
 }

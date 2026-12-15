@@ -18,7 +18,7 @@ type RuntimeInfo struct {
 	ID                string          `json:"id"`
 	Name              string          `json:"name"`
 	Available         bool            `json:"available"`
-	CapabilityVersion int             `json:"capabilityVersion,omitempty"`
+	CapabilityVersion int             `json:"capabilityVersion"`
 	Capabilities      map[string]bool `json:"capabilities"`
 	RunningSessions   int             `json:"runningSessions"`
 }

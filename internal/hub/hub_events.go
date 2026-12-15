@@ -210,35 +210,6 @@ func (h *Hub) NoteHistoryChildren(hostID, fallbackParent string, body []byte) {
 	}
 }
 
-// NoteRunningSubagents learns parent/child links from a subagent registry
-// response relayed to a guest (`x.ai/subagent/list_running` →
-// {ok, result:{subagents:[{subagentId, childSessionId, parentSessionId}]}}).
-// Spawn events and history pages feed the same table; the registry is the
-// source that still knows a child whose spawn envelope is missing from the
-// history page the guest happened to load.
-func (h *Hub) NoteRunningSubagents(hostID, fallbackParent string, body []byte) {
-	if hostID == "" || !bytes.Contains(body, []byte(`subagents`)) {
-		return
-	}
-	for range 4 {
-		var doc struct {
-			Result    json.RawMessage `json:"result"`
-			Subagents []spawnMeta     `json:"subagents"`
-			OK        *bool           `json:"ok"`
-		}
-		if json.Unmarshal(body, &doc) != nil || doc.OK != nil && !*doc.OK {
-			return
-		}
-		if doc.Subagents != nil {
-			for _, row := range doc.Subagents {
-				h.NoteGuestChild(hostID, fallbackParent, row.childOf(fallbackParent))
-			}
-			return
-		}
-		body = doc.Result
-	}
-}
-
 // spliceRawEvent builds the FE-bound wire bytes for one raw event by
 // appending the hub's tags before the closing brace of the original
 // object. Appending (rather than prepending) means duplicate keys resolve

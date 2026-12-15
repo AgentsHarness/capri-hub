@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
 // TestSessionDownOverflowCloses: a down log over its byte budget is a hard
@@ -142,7 +143,7 @@ func TestSessionUnreadableFrame(t *testing.T) {
 	h.mu.Lock()
 	token := h.hosts["h1"].token
 	h.mu.Unlock()
-	b, _ := wire.Encode(wire.NewHello(wire.Hello{Epoch: 1, Token: token, Resume: &wire.Resume{}, Caps: &wire.Caps{TransportUnits: true}}))
+	b, _ := wire.Encode(wire.NewHello(wire.Hello{Epoch: 1, Token: token, Resume: &wire.Resume{}, Caps: &wire.Caps{TransportUnits: true, CapabilityVersion: capri.CapabilityVersion}}))
 	ft.inbox <- b
 	select {
 	case <-ft.outbox:

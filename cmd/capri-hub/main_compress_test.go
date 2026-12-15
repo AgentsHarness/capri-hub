@@ -18,6 +18,7 @@ import (
 
 	"github.com/AgentsHarness/capri-hub/internal/hub"
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"github.com/coder/websocket"
 	"github.com/quic-go/quic-go"
 )
@@ -78,7 +79,7 @@ func TestUplinkDeflateWSRoundtrip(t *testing.T) {
 	hello, _ := json.Marshal(map[string]any{
 		"v": 3, "type": "hello", "epoch": 7001, "token": tok,
 		"resume": map[string]any{"up": 0, "down": 0},
-		"caps":   map[string]any{"deflate": true, "transportUnits": true},
+		"caps":   map[string]any{"deflate": true, "transportUnits": true, "capabilityVersion": capri.CapabilityVersion},
 	})
 	if err := conn.Write(ctx, websocket.MessageText, hello); err != nil {
 		t.Fatal(err)
@@ -280,7 +281,7 @@ func TestIntegrationQUICUplinkDeflate(t *testing.T) {
 	hello, _ := json.Marshal(map[string]any{
 		"v": 3, "type": "hello", "epoch": 6101, "token": tok,
 		"resume": map[string]any{"up": 0, "down": 0},
-		"caps":   map[string]any{"deflate": true, "transportUnits": true},
+		"caps":   map[string]any{"deflate": true, "transportUnits": true, "capabilityVersion": capri.CapabilityVersion},
 	})
 	if err := writeFrame(hello, false); err != nil {
 		t.Fatal(err)
@@ -386,7 +387,7 @@ func TestIntegrationQUICMultiStreamRequestPlane(t *testing.T) {
 	hello, _ := json.Marshal(map[string]any{
 		"v": 3, "type": "hello", "epoch": 6201, "token": tok,
 		"resume": map[string]any{"up": 0, "down": 0},
-		"caps":   map[string]any{"deflate": true, "transportUnits": true},
+		"caps":   map[string]any{"deflate": true, "transportUnits": true, "capabilityVersion": capri.CapabilityVersion},
 	})
 	if err := wf(control, hello, false); err != nil {
 		t.Fatal(err)
