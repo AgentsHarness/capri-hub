@@ -14,7 +14,7 @@ import (
 func TestGuestInteractionStatusAndHistory(t *testing.T) {
 	f := newGuestFixture(t)
 	request := map[string]any{"sessionId": "s1", "requestId": "private-id", "interactionKind": "editor", "method": "session/request_permission", "receivedAt": 23, "params": map[string]any{"prefill": "private-text"}}
-	status := map[string]any{"sessionId": "another", "pendingRequests": []any{request, request,
+	status := map[string]any{"hostId": "h1", "sessionId": "another", "pendingRequests": []any{request, request,
 		map[string]any{"sessionId": "s1", "receivedAt": 5, "deadlineAt": 8},
 		map[string]any{"sessionId": "s1", "interactionKind": "private-new-kind", "receivedAt": 25},
 		map[string]any{"sessionId": "another", "receivedAt": 1}},
@@ -123,5 +123,28 @@ func TestGuestInteractionWSReconnect(t *testing.T) {
 			}
 		}
 		conn.Close(websocket.StatusNormalClosure, "")
+	}
+}
+
+func TestGuestStatusRejectsForeignDeviceAndFiltersPending(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, id := range []string{"", "h2"} {
+		f.host1.respond("/api/status", map[string]any{"hostId": id, "sessionId": "s1", "models": "secret"})
+		res, got := f.do(t, f.guest.Token, http.MethodGet, "/api/status?host=h1&session=s1", nil)
+		if res.StatusCode != 502 || got["models"] != nil {
+			t.Fatal(res.StatusCode, got)
+		}
+	}
+	f.host1.respond("/api/status", json.RawMessage(`{"hostId":"h1","sessionId":"s1",
+ "agentDisplay":{"version":"private"},"sessionMeta":{"private":true},
+ "pendingRequests":[
+  {"sessionId":"s1","requestId":"old","interactionKind":"plan","deadlineAt":5},
+  {"sessionId":"s1","requestId":"a","receivedAt":12,"method":"session/request_permission","interactionKind":"private"},
+  {"sessionId":"s1","requestId":"a","receivedAt":12,"interactionKind":"input"},
+  {"sessionId":"s1","requestId":"b","receivedAt":13,"interactionKind":"select"}] }`))
+	res, got := f.do(t, f.guest.Token, http.MethodGet, "/api/status?host=h1&session=s1", nil)
+	p, _ := got["pendingInput"].(map[string]any)
+	if res.StatusCode != 200 || got["sessionState"] != "awaiting" || p["kind"] != "other" || p["count"] != 2.0 || p["receivedAt"] != 12.0 || len(p) != 3 || got["agentDisplay"] != nil || got["sessionMeta"] != nil {
+		t.Fatal(res.StatusCode, got)
 	}
 }

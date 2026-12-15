@@ -1,36 +1,9 @@
 package events
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
-	"io"
 	"strings"
 	"testing"
 )
-
-func TestKindsNonEmpty(t *testing.T) {
-	if len(loaded.Kinds) == 0 {
-		t.Fatal("events.json has no kinds")
-	}
-	if loaded.Version < 1 {
-		t.Fatalf("version = %d, want >= 1", loaded.Version)
-	}
-}
-
-func TestRenderValues(t *testing.T) {
-	valid := func(r RenderMode) bool {
-		return r == RenderTyped || r == RenderGeneric || r == RenderIgnored
-	}
-	if !valid(loaded.Default.Render) {
-		t.Errorf("default render = %q", loaded.Default.Render)
-	}
-	for name, tr := range loaded.Kinds {
-		if !valid(tr.Render) {
-			t.Errorf("%s render = %q", name, tr.Render)
-		}
-	}
-}
 
 func TestDefaultTraits(t *testing.T) {
 	want := Traits{
@@ -54,23 +27,38 @@ func TestDefaultTraits(t *testing.T) {
 	}
 }
 
-func TestNoDuplicateKeys(t *testing.T) {
-	dups, err := duplicateObjectKeys(bytes.NewReader(source))
-	if err != nil {
+func TestParseRejectsMalformedCatalog(t *testing.T) {
+	const base = `{"version":1,"default":{"droppable":false,"trimmable":true,"terminal":false,"sessionScoped":false,"render":"generic"},"kinds":{"test_event":{"droppable":false,"trimmable":false,"terminal":false,"sessionScoped":true,"render":"typed"}}}`
+	if _, err := Parse([]byte(base)); err != nil {
 		t.Fatal(err)
 	}
-	if len(dups) != 0 {
-		t.Fatalf("duplicate JSON keys: %v", dups)
-	}
-}
-
-func TestDuplicateKeyScanner(t *testing.T) {
-	dups, err := duplicateObjectKeys(strings.NewReader(`{"kinds":{"a":{"x":1,"x":2},"b":{}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(dups) != 1 || dups[0] != "x" {
-		t.Fatalf("duplicate keys = %v, want [x]", dups)
+	for _, test := range []struct{ name, from, to string }{
+		{"version", `"version":1`, `"version":2`},
+		{"empty table", base, `{"version":1,"kinds":{}}`},
+		{"missing default", base, `{"version":1,"kinds":{"a":{"droppable":false,"trimmable":false,"terminal":false,"sessionScoped":true,"render":"typed"}}}`},
+		{"invalid default", `"generic"`, `"other"`},
+		{"unsafe default", `"generic"`, `"generic","hubCritical":true`},
+		{"invalid kind", `"test_event"`, `"not a kind"`},
+		{"duplicate kind", `"test_event":`, `"test_event":{},"test_event":`},
+		{"invalid render", `"typed"`, `"other"`},
+		{"unknown key", `"terminal":false`, `"terminla":false`},
+		{"noncanonical flag", `"typed"`, `"typed","ForwardUpdate":true`},
+		{"shadowed flag", `"terminal":false`, `"terminal":false,"Terminal":true`},
+		{"missing flag", `"sessionScoped":true,`, ""},
+		{"null", `"sessionScoped":true`, `"sessionScoped":null`},
+		{"duplicate field", `"terminal":false`, `"terminal":true,"terminal":false`},
+		{"turn without protection", `"typed"`, `"typed","turnTerminal":true`},
+		{"trimmable critical", `"trimmable":false`, `"trimmable":true,"hubCritical":true`},
+		{"droppable terminal", `"droppable":false,"trimmable":false,"terminal":false`, `"droppable":true,"trimmable":false,"terminal":true`},
+		{"forward control", `"typed"`, `"typed","forwardUpdate":true,"hubCritical":true`},
+		{"trailing", `}}}`, `}}}{}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := strings.Replace(base, test.from, test.to, 1)
+			if _, err := Parse([]byte(raw)); err == nil {
+				t.Errorf("accepted invalid catalog %s", raw)
+			}
+		})
 	}
 }
 
@@ -133,67 +121,6 @@ func TestTerminalTypes(t *testing.T) {
 	for _, typ := range []string{"chunk", "plan", "trimmed"} {
 		if Terminal(typ) {
 			t.Errorf("%s must not be terminal", typ)
-		}
-	}
-}
-
-// duplicateObjectKeys reports every key repeated within the same JSON object.
-// encoding/json keeps the last value silently, so the table's shape alone
-// cannot prove a key was not shadowed.
-func duplicateObjectKeys(r io.Reader) ([]string, error) {
-	type frame struct {
-		object    bool
-		expectKey bool
-		keys      map[string]bool
-	}
-	var stack []*frame
-	var dups []string
-	dec := json.NewDecoder(r)
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return dups, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		switch v := tok.(type) {
-		case json.Delim:
-			switch v {
-			case '{':
-				stack = append(stack, &frame{object: true, expectKey: true, keys: map[string]bool{}})
-			case '[':
-				stack = append(stack, &frame{})
-			case '}', ']':
-				if len(stack) > 0 {
-					stack = stack[:len(stack)-1]
-				}
-				if len(stack) > 0 && stack[len(stack)-1].object {
-					stack[len(stack)-1].expectKey = true // container value completed
-				}
-			}
-		case string:
-			if len(stack) == 0 {
-				continue
-			}
-			top := stack[len(stack)-1]
-			if !top.object {
-				continue
-			}
-			if !top.expectKey {
-				top.expectKey = true // scalar value completed
-				continue
-			}
-			if top.keys[v] {
-				dups = append(dups, v)
-			}
-			top.keys[v] = true
-			top.expectKey = false
-		default:
-			// Number, bool, or null: a completed scalar value.
-			if len(stack) > 0 && stack[len(stack)-1].object {
-				stack[len(stack)-1].expectKey = true
-			}
 		}
 	}
 }

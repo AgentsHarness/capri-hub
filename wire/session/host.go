@@ -1,7 +1,5 @@
 package session
 
-import "encoding/json"
-
 // Event is the extensible browser envelope used by SSE and the Hub.
 type Event map[string]any
 
@@ -21,61 +19,109 @@ type SessionConfig struct {
 	Meta map[string]any `json:"meta,omitempty"`
 }
 
-// Status is a snapshot for GET /api/status and SSE hello.
-type Status struct {
+// RuntimeCatalog is the device's capability handshake on status, hello and runtimes.
+type RuntimeCatalog struct {
 	CapabilityVersion int                    `json:"capabilityVersion"`
 	Workspace         *WorkspaceCapabilities `json:"workspace,omitempty"`
 	Runtimes          []RuntimeInfo          `json:"runtimes,omitempty"`
 	DefaultRuntimeID  string                 `json:"defaultRuntimeId,omitempty"`
-	// Ready means at least one runtime is usable. Lazy drivers can be ready
-	// before the first session starts a process.
-	Ready     bool   `json:"ready"`
-	Busy      bool   `json:"busy"`
-	Booting   bool   `json:"booting"`
-	SessionID string `json:"sessionId,omitempty"`
-	Cwd       string `json:"cwd,omitempty"`
-	HostID    string `json:"hostId"`
-	HostName  string `json:"hostName"`
-	// Mode 标明部署模式："local"（未配置 HUB_URL，浏览器直连本进程）或
-	// "hub"（配置了 HUB_URL，本进程作为 hub 客户端中继，内嵌前端应跨源
-	// 直连 hub）。由 server 层在 handleStatus 填充，bridge 自身不感知。
-	Mode string `json:"mode,omitempty"`
-	// HubURL 是 hub 模式的 hub 浏览器侧入口（前端跨源直连 /ws/fe 与
-	// /api/* 用）。仅 Mode=="hub" 时非空。
-	HubURL    string         `json:"hubUrl,omitempty"`
-	HomeDir   string         `json:"homeDir,omitempty"`
-	AgentInfo map[string]any `json:"agentInfo,omitempty"`
-	// AgentCapabilities from the agent's initialize response (what the
-	// agent declared, e.g. x.ai extension support).
-	AgentCapabilities any `json:"agentCapabilities,omitempty"`
-	// AuthMeta: the `_meta` from the authenticate response (AuthMeta:
-	// email/auth_mode/team_id/team_name/is_zdr/team_role/
-	// coding_data_retention_opt_out/show_resolved_model/gate/
-	// subscription_tier), passthrough to clients. Nil when the agent
-	// returned no `_meta` (absent key ≠ off).
-	AuthMeta      any `json:"authMeta,omitempty"`
-	Modes         any `json:"modes,omitempty"`
-	ConfigOptions any `json:"configOptions,omitempty"`
-	// SessionMeta: the `_meta` from the latest session/new | session/load |
-	// session/resume response (agent → host), passthrough to clients. Nil
-	// when the agent returned no `_meta`.
-	SessionMeta any `json:"sessionMeta,omitempty"`
-	// SessionModelState from the latest session/new or session/load.
-	Models          any          `json:"models,omitempty"`
-	BootError       string       `json:"bootError,omitempty"`
-	PendingRequests []PendingReq `json:"pendingRequests,omitempty"`
-	Capabilities    ClientCaps   `json:"capabilities"`
-	// Live per-session states (dashboard active/idle/awaiting classification).
-	Roster []SessionState `json:"roster,omitempty"`
-	// AgentStartedAt (unix ms) stamps the current agent process spawn —
-	// clients detect agent restarts by comparing it across hello events.
-	AgentStartedAt int64 `json:"agentStartedAt,omitempty"`
-	// PermissionMode is the host's process-global view of the agent's
-	// canonical permission mode (ask / auto / always-approve). Always
-	// present ("ask" = agent default): clients restore their permission
-	// badge from this on connect instead of browser storage.
-	PermissionMode string `json:"permissionMode"`
 }
+
+// AgentDisplay contains only the presentation preferences exposed to the UI.
+// The driver reads its own authentication and initialization metadata.
+type AgentDisplay struct {
+	Version           string `json:"version,omitempty"`
+	ShowResolvedModel *bool  `json:"showResolvedModel,omitempty"`
+}
+
+// ReadySnapshot is shared by boot, session activation and reconnect. Drivers
+// translate initialize metadata before publishing a snapshot.
+type ReadySnapshot struct {
+	HostID        string        `json:"hostId"`
+	HostName      string        `json:"hostName"`
+	SessionID     string        `json:"sessionId,omitempty"`
+	Cwd           string        `json:"cwd,omitempty"`
+	AgentDisplay  *AgentDisplay `json:"agentDisplay,omitempty"`
+	Modes         any           `json:"modes,omitempty"`
+	ConfigOptions any           `json:"configOptions,omitempty"`
+	Models        any           `json:"models,omitempty"`
+}
+
+func (s ReadySnapshot) Event() Event {
+	e := Event{"type": "ready", "hostId": s.HostID, "hostName": s.HostName}
+	if s.SessionID != "" {
+		e["sessionId"] = s.SessionID
+	}
+	if s.Cwd != "" {
+		e["cwd"] = s.Cwd
+	}
+	if s.AgentDisplay != nil {
+		e["agentDisplay"] = s.AgentDisplay
+	}
+	if s.Modes != nil {
+		e["modes"] = s.Modes
+	}
+	if s.ConfigOptions != nil {
+		e["configOptions"] = s.ConfigOptions
+	}
+	if s.Models != nil {
+		e["models"] = s.Models
+	}
+	return e
+}
+
+// HostSnapshot is the public part shared by the HTTP status and SSE hello.
+// Keep owner-only metadata on Status so it cannot enter the event stream.
+type HostSnapshot struct {
+	RuntimeCatalog
+	ReadySnapshot
+	Ready           bool              `json:"ready"`
+	Busy            bool              `json:"busy"`
+	Booting         bool              `json:"booting"`
+	BootError       string            `json:"bootError,omitempty"`
+	HomeDir         string            `json:"homeDir,omitempty"`
+	PendingRequests []PendingReq      `json:"pendingRequests,omitempty"`
+	Capabilities    ClientCaps        `json:"capabilities"`
+	Roster          []SessionSnapshot `json:"roster,omitempty"`
+	AgentStartedAt  int64             `json:"agentStartedAt,omitempty"`
+	PermissionMode  string            `json:"permissionMode"`
+}
+
+// Status is the authenticated device snapshot. Busy aggregates all sessions.
+type Status struct {
+	HostSnapshot
+	Mode        string `json:"mode,omitempty"`
+	HubURL      string `json:"hubUrl,omitempty"`
+	AuthMeta    any    `json:"authMeta,omitempty"`
+	SessionMeta any    `json:"sessionMeta,omitempty"`
+}
+
+type HostHello struct {
+	Type string `json:"type"`
+	HostSnapshot
+}
+
+// Hello scopes busy to the announced session in the same atomic snapshot.
+// A background turn's terminal event will never clear a different view.
+func (s HostSnapshot) Hello() HostHello {
+	s.Busy = false
+	for _, row := range s.Roster {
+		if row.SessionID == s.SessionID && s.SessionID != "" {
+			s.Busy = row.Busy
+			break
+		}
+	}
+	return HostHello{Type: "hello", HostSnapshot: s}
+}
+
+type SessionPhase = string
+
+//capri:enum SessionPhase
+const (
+	SessionIdle     = "idle"
+	SessionActive   = "active"
+	SessionAwaiting = "awaiting"
+)
 
 // SessionState is the host-side live state of one session in the roster.
 // The dashboard classification (TUI: Working/Active · Awaiting input ·
@@ -97,26 +143,29 @@ type SessionState struct {
 	ReasoningEffort string        `json:"reasoningEffort,omitempty"`
 }
 
-// State returns the dashboard classification: "active" (turn in flight),
-// "awaiting" (turn in flight + waiting on user input), else "idle".
-func (s SessionState) State() string {
-	if s.Busy {
-		if s.AwaitingInput {
-			return "awaiting"
-		}
-		return "active"
-	}
-	return "idle"
+// SessionSnapshot carries a derived phase alongside the underlying flags.
+type SessionSnapshot struct {
+	SessionState
+	Phase SessionPhase `json:"state"`
 }
 
-// MarshalJSON — expose both the flat fields and the derived state so
-// clients (and the /api/sessions enrichment) get `status.state` for free.
-func (s SessionState) MarshalJSON() ([]byte, error) {
-	type alias SessionState
-	return json.Marshal(struct {
-		alias
-		State string `json:"state"`
-	}{alias(s), s.State()})
+type SessionStateResponse struct {
+	OK      bool            `json:"ok"`
+	Session SessionSnapshot `json:"session"`
+}
+
+func (s SessionState) State() SessionPhase {
+	if !s.Busy {
+		return SessionIdle
+	}
+	if s.AwaitingInput {
+		return SessionAwaiting
+	}
+	return SessionActive
+}
+
+func (s SessionState) Snapshot() SessionSnapshot {
+	return SessionSnapshot{SessionState: s, Phase: s.State()}
 }
 
 // ClientCaps — intentionally no fs/terminal execution surface.

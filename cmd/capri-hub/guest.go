@@ -5,8 +5,6 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
-	"github.com/AgentsHarness/capri-hub/internal/hub"
-	"github.com/AgentsHarness/capri-hub/wire"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AgentsHarness/capri-hub/internal/hub"
+	"github.com/AgentsHarness/capri-hub/wire"
 	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
@@ -32,61 +32,31 @@ var guestSessionPaths = map[string]struct{ withCwd bool }{
 	capri.UsagePath:      {},
 }
 
-// guestStatusAllowlist is what a guest sees of /api/status: the fields the
-// read-only shell needs. roster / pendingRequests / authMeta are removed —
-// roster enumerates every session on the host and pendingRequests carries
-// other sessions' permission cards. The guest's own session state arrives
-// separately as `sessionState` / `pendingInput` (see deriveGuestPending).
-var guestStatusAllowlist = []string{
-	"capabilityVersion", "ready", "busy", "booting", "sessionId", "cwd", "hostId", "hostName",
-	"homeDir", "models", "modes", "configOptions", "agentStartedAt",
-	"permissionMode",
-}
-
-// deriveGuestPending summarizes one session's pending client requests for the
-// guest shell. kind is "" when nothing is pending; count / receivedAt cover
-// all pending requests of that session, while kind names the oldest one (the
-// one actually blocking the turn). Unrecognized methods still count — the
-// guest should know the session is stuck, just not what on.
-func deriveGuestPending(reqs []any, sessionID string) (kind string, count int, receivedAt int64) {
-	oldest := int64(0)
-	now := time.Now().UnixMilli()
+// The Host supplies a normalized interaction kind. Keep only the count and
+// the oldest live request for this session, including pre-open requests.
+func deriveGuestPending(reqs []capri.PendingReq, sessionID string, now int64) *capri.GuestPendingInput {
+	var summary capri.GuestPendingInput
 	seen := map[string]bool{}
-	for _, raw := range reqs {
-		req, ok := raw.(map[string]any)
-		if !ok {
+	for _, req := range reqs {
+		if req.SessionID != sessionID || req.DeadlineAt > 0 && req.DeadlineAt <= now {
 			continue
 		}
-		if sid, _ := req["sessionId"].(string); sid != sessionID {
-			continue
-		}
-		deadline, _ := req["deadlineAt"].(float64)
-		if deadline > 0 && int64(deadline) <= now {
-			continue
-		}
-		if id, _ := req["requestId"].(string); id != "" {
-			if seen[id] {
+		if req.RequestID != "" {
+			if seen[req.RequestID] {
 				continue
 			}
-			seen[id] = true
+			seen[req.RequestID] = true
 		}
-		count++
-		switch at := req["receivedAt"].(type) {
-		case float64:
-			if oldest == 0 || int64(at) < oldest {
-				oldest = int64(at)
-				kind = hub.GuestInteractionKind(req)
-			}
-		default:
-			if kind == "" {
-				kind = hub.GuestInteractionKind(req)
-			}
+		if summary.Count == 0 || req.ReceivedAt > 0 && (summary.ReceivedAt == 0 || req.ReceivedAt < summary.ReceivedAt) {
+			summary.Kind = req.GuestKind()
+			summary.ReceivedAt = max(0, req.ReceivedAt)
 		}
+		summary.Count++
 	}
-	if kind == "" && count > 0 {
-		kind = "other"
+	if summary.Count == 0 {
+		return nil
 	}
-	return kind, count, oldest
+	return &summary
 }
 
 // Rebuild the target from the exact session grant. Child history additionally
@@ -139,114 +109,57 @@ func enforceGuestRelay(h *hub.Hub, ident identity, hostID, path string, body []b
 	return out, err == nil
 }
 
-// redactGuestStatus trims a /api/status body to the guest allowlist and
-// pins the reported session to one the token may see (the host's active
-// session may be someone else's, or another whitelisted session). `wanted`
-// is the session the guest is displaying (?session= on the request); it
-// wins when it is whitelisted for this host.
-func redactGuestStatus(ident identity, hostID, wanted string, body []byte) []byte {
-	var raw map[string]any
-	if json.Unmarshal(body, &raw) != nil {
-		return []byte(`{"ok":false,"error":"status unreadable"}`)
+// Only the selected session can contribute model options, activity and
+// pending input. Never expose the owner's full device or session metadata.
+func redactGuestStatus(ident identity, hostID, wanted string, body []byte) ([]byte, error) {
+	var snap capri.HostSnapshot
+	if err := json.Unmarshal(body, &snap); err != nil {
+		return nil, err
 	}
-	out := make(map[string]any, len(guestStatusAllowlist))
-	for _, k := range guestStatusAllowlist {
-		if v, ok := raw[k]; ok {
-			out[k] = v
-		}
+	if snap.HostID == "" || snap.HostID != hostID {
+		return nil, errors.New("status host mismatch")
 	}
-	g := ident.asGuestToken()
-	sid, _ := out["sessionId"].(string)
-	switch {
-	case wanted != "" && hub.GuestAllowsSession(g, hostID, wanted):
-		// The guest is looking at this whitelisted session: report it, with
-		// the cwd the whitelist recorded for it.
-		out["sessionId"] = wanted
-		if _, cwd := ident.sessionFor(hostID, wanted); cwd != "" {
-			out["cwd"] = cwd
-		} else if sid != wanted {
-			delete(out, "cwd")
+	guest := ident.asGuestToken()
+	sid, cwd := snap.SessionID, snap.Cwd
+	if wanted != "" && hub.GuestAllowsSession(guest, hostID, wanted) {
+		sid, cwd = ident.sessionFor(hostID, wanted)
+		if cwd == "" && sid == snap.SessionID {
+			cwd = snap.Cwd
 		}
-	case hub.GuestAllowsSession(g, hostID, sid):
-		// The host's own active session is whitelisted — keep the live cwd.
-	default:
-		whitelisted, cwd := ident.sessionFor(hostID, "")
-		if whitelisted == "" {
-			delete(out, "sessionId")
-			delete(out, "cwd")
-		} else {
-			out["sessionId"] = whitelisted
-			if cwd != "" {
-				out["cwd"] = cwd
-			} else {
-				delete(out, "cwd")
-			}
-		}
+	} else if !hub.GuestAllowsSession(guest, hostID, sid) {
+		sid, cwd = ident.sessionFor(hostID, "")
 	}
-	// The guest's own session state: the flat `busy` above is the host-wide
-	// OR, which says nothing about the session this guest is watching. Report
-	// that one session's busy/awaiting plus a countdown for whatever it is
-	// blocked on — no request ids, methods, or params cross the wire.
-	pending, hasSnapshot := raw["pendingRequests"].([]any)
-	if sid, _ := out["sessionId"].(string); sid != "" {
-		// The roster describes every live session. A session it does not name
-		// is idle, whatever the host-wide busy flag says (that flag describes
-		// the ACTIVE session, which may be someone else's).
-		busy := false
-		runtimeID := ""
-		awaiting := false
-		roster, _ := raw["roster"].([]any)
-		for _, row := range roster {
-			rr, ok := row.(map[string]any)
-			if !ok {
-				continue
-			}
-			if id, _ := rr["sessionId"].(string); id != sid {
-				continue
-			}
-			runtimeID, _ = rr["runtimeId"].(string)
-			busy = boolOf(rr["busy"])
-			awaiting = boolOf(rr["awaitingInput"])
+	if sid == "" {
+		return nil, errors.New("guest session unavailable")
+	}
+	out := capri.GuestStatus{
+		CapabilityVersion: snap.CapabilityVersion, HostID: hostID, HostName: snap.HostName, HomeDir: snap.HomeDir,
+		Ready: snap.Ready, Booting: snap.Booting, SessionID: sid, Cwd: cwd,
+		AgentStartedAt: snap.AgentStartedAt, PermissionMode: snap.PermissionMode,
+	}
+	if sid == snap.SessionID {
+		out.Models, out.Modes, out.ConfigOptions = snap.Models, snap.Modes, snap.ConfigOptions
+	}
+	var session capri.SessionState
+	for _, row := range snap.Roster {
+		if row.SessionID == sid {
+			session = row.SessionState
 			break
 		}
-		guestActivityCatalog(raw, out, runtimeID)
-		kind, count, receivedAt := deriveGuestPending(pending, sid)
-		blocked := kind != "" || !hasSnapshot && awaiting
-		state := "idle"
-		switch {
-		case blocked:
-			// A pending request is proof the session is stuck on it — report
-			// awaiting even if the host's busy flag has not caught up yet.
-			state = "awaiting"
-		case busy:
-			state = "active"
-		}
-		out["busy"] = busy
-		out["sessionState"] = state
-		out["awaitingInput"] = blocked
-		if kind != "" {
-			out["pendingInput"] = map[string]any{
-				"kind":  kind,
-				"count": count,
-			}
-			if receivedAt > 0 {
-				out["pendingInput"].(map[string]any)["receivedAt"] = receivedAt
-			}
-		}
 	}
-
-	b, err := json.Marshal(out)
-	if err != nil {
-		return []byte(`{"ok":false,"error":"status unreadable"}`)
+	out.RuntimeID = session.RuntimeID
+	out.Runtimes = guestActivityCatalog(snap.Runtimes, session.RuntimeID)
+	out.Busy = session.Busy
+	out.PendingInput = deriveGuestPending(snap.PendingRequests, sid, time.Now().UnixMilli())
+	out.AwaitingInput = out.PendingInput != nil || snap.PendingRequests == nil && session.AwaitingInput
+	// A driver may ask a question while opening a session, before a turn starts.
+	out.SessionState = capri.SessionIdle
+	if out.AwaitingInput {
+		out.SessionState = capri.SessionAwaiting
+	} else if out.Busy {
+		out.SessionState = capri.SessionActive
 	}
-	return b
-}
-
-// boolOf reads a JSON boolean without caring whether it decoded as bool or
-// was absent (false for anything else).
-func boolOf(v any) bool {
-	b, _ := v.(bool)
-	return b
+	return json.Marshal(out)
 }
 
 // handleRelay forwards a browser request to the host selected by the
@@ -380,7 +293,11 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 				info.SessionID = relayedSessionID(body)
 				respBody, _ = json.Marshal(info)
 			case capri.StatusPath:
-				respBody = redactGuestStatus(ident, hostID, query.Get("session"), respBody)
+				respBody, err = redactGuestStatus(ident, hostID, query.Get("session"), respBody)
+				if err != nil {
+					writeJSON(w, 502, map[string]bool{"ok": false})
+					return
+				}
 			case capri.UpdatesPath:
 				// 访客读历史时才补父子关系：早于本次页面打开（或早于 hub
 				// 重启）派出的子代理，subagent_spawned 事件没经过本进程，

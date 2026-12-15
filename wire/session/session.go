@@ -24,22 +24,22 @@ type RuntimeInfo struct {
 }
 
 type Info struct {
-	RuntimeID   string     `json:"runtimeId,omitempty"`
-	SessionID   string     `json:"sessionId"`
-	Title       string     `json:"title,omitempty"`
-	Cwd         string     `json:"cwd,omitempty"`
-	UpdatedAt   string     `json:"updatedAt,omitempty"`
-	State       string     `json:"state,omitempty"` // active / awaiting / idle
-	Busy        bool       `json:"busy"`
-	Model       *ModelInfo `json:"model,omitempty"`
-	ContextUsed int64      `json:"contextUsed,omitempty"`
-	ContextSize int64      `json:"contextSize,omitempty"`
-	GitBranch   string     `json:"gitBranch,omitempty"`
-	GitWorktree bool       `json:"gitIsWorktree,omitempty"`
-	GitMainRepo string     `json:"gitMainRepo,omitempty"`
-	HostID      string     `json:"hostId"`
-	HostName    string     `json:"hostName"`
-	HomeDir     string     `json:"homeDir,omitempty"`
+	RuntimeID   string       `json:"runtimeId,omitempty"`
+	SessionID   string       `json:"sessionId"`
+	Title       string       `json:"title,omitempty"`
+	Cwd         string       `json:"cwd,omitempty"`
+	UpdatedAt   string       `json:"updatedAt,omitempty"`
+	State       SessionPhase `json:"state,omitempty"`
+	Busy        bool         `json:"busy"`
+	Model       *ModelInfo   `json:"model,omitempty"`
+	ContextUsed int64        `json:"contextUsed,omitempty"`
+	ContextSize int64        `json:"contextSize,omitempty"`
+	GitBranch   string       `json:"gitBranch,omitempty"`
+	GitWorktree bool         `json:"gitIsWorktree,omitempty"`
+	GitMainRepo string       `json:"gitMainRepo,omitempty"`
+	HostID      string       `json:"hostId"`
+	HostName    string       `json:"hostName"`
+	HomeDir     string       `json:"homeDir,omitempty"`
 }
 
 // ModelInfo — the active session's model (id, display name, reasoning

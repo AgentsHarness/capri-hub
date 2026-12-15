@@ -48,9 +48,9 @@ const (
 )
 
 // CapabilityVersion is the Host session protocol level, independent of the
-// transport frame version. Version 11 requires explicit grants, scoped
-// interactions, and a single canonical route for each action.
-const CapabilityVersion = 11
+// transport frame version. Version 12 requires explicit session snapshots,
+// normalized command announcements and typed activity events.
+const CapabilityVersion = 12
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.

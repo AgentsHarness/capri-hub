@@ -330,12 +330,12 @@ func TestGuestStatusRedacted(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("status = %d", res.StatusCode)
 	}
-	for _, gone := range []string{"roster", "pendingRequests", "authMeta"} {
+	for _, gone := range []string{"roster", "pendingRequests", "authMeta", "models", "modes", "configOptions"} {
 		if _, ok := body[gone]; ok {
 			t.Errorf("%s leaked to a guest: %v", gone, body[gone])
 		}
 	}
-	for _, kept := range []string{"ready", "busy", "sessionId", "cwd", "hostId", "hostName", "homeDir", "models", "modes", "configOptions"} {
+	for _, kept := range []string{"ready", "busy", "sessionId", "cwd", "hostId", "hostName", "homeDir"} {
 		if _, ok := body[kept]; !ok {
 			t.Errorf("status lost %s: %v", kept, body)
 		}
@@ -348,9 +348,15 @@ func TestGuestStatusRedacted(t *testing.T) {
 	// same session, so the snapshot has no reason to win).
 	f.host1.respond("/api/status", map[string]any{
 		"ok": true, "ready": true, "sessionId": "s1", "cwd": "/w1-live",
+		"models": []any{"allowed"}, "modes": map[string]any{}, "configOptions": map[string]any{},
 		"hostId": "h1", "hostName": "H1",
 	})
 	_, body = f.do(t, f.guest.Token, http.MethodGet, "/api/status?host=h1", nil)
+	for _, key := range []string{"models", "modes", "configOptions"} {
+		if _, ok := body[key]; !ok {
+			t.Errorf("own session lost %s", key)
+		}
+	}
 	if body["sessionId"] != "s1" || body["cwd"] != "/w1-live" {
 		t.Errorf("whitelisted live session lost its cwd: %v", body)
 	}
@@ -401,15 +407,15 @@ func TestGuestStatusCarriesOwnSessionState(t *testing.T) {
 		},
 		"pendingRequests": []any{
 			map[string]any{
-				"requestId": "acp_cr_2", "method": "session/request_permission",
+				"requestId": "acp_cr_2", "interactionKind": "permission", "method": "session/request_permission",
 				"sessionId": "s1", "receivedAt": float64(2_000),
 			},
 			map[string]any{
-				"requestId": "acp_cr_3", "method": "x.ai/ask_user_question",
+				"requestId": "acp_cr_3", "interactionKind": "question", "method": "x.ai/ask_user_question",
 				"sessionId": "s1", "receivedAt": float64(1_000),
 			},
 			map[string]any{
-				"requestId": "acp_cr_4", "method": "x.ai/ask_user_question",
+				"requestId": "acp_cr_4", "interactionKind": "question", "method": "x.ai/ask_user_question",
 				"sessionId": "other", "receivedAt": float64(500),
 			},
 		},
@@ -429,8 +435,7 @@ func TestGuestStatusCarriesOwnSessionState(t *testing.T) {
 		}
 	}
 
-	// No roster (old host): the flat busy describes the host's ACTIVE session
-	// only. Watching a different whitelisted session must not inherit it.
+	// An archived session has no roster entry and must not inherit device-wide busy.
 	f.host1.respond("/api/status", map[string]any{
 		"ok": true, "ready": true, "busy": true, "sessionId": "s-other", "cwd": "/w1",
 		"hostId": "h1", "hostName": "H1",
@@ -446,7 +451,7 @@ func TestGuestStatusCarriesOwnSessionState(t *testing.T) {
 		"ok": true, "ready": true, "busy": false, "sessionId": "s1", "cwd": "/w1",
 		"hostId": "h1", "hostName": "H1",
 		"pendingRequests": []any{
-			map[string]any{"method": "x.ai/mcp/elicit", "sessionId": "s1"},
+			map[string]any{"interactionKind": "mcp_elicit", "sessionId": "s1"},
 		},
 	})
 	_, body = f.do(t, f.guest.Token, http.MethodGet, "/api/status?host=h1&session=s1", nil)

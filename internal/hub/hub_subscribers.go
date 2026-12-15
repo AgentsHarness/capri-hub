@@ -4,6 +4,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/AgentsHarness/capri-hub/wire/events"
 )
 
 type feDropStats struct {
@@ -378,28 +380,6 @@ func (s *feSubscriber) kick() {
 	s.kickOnce.Do(func() { close(s.kicked) })
 }
 
-// Drop-tier policy for a full subscriber queue. Terminal / control events
-// must never be lost to backpressure: a FE that misses "done" or a
-// client_request waits on a turn that already ended. Bulk streaming
-// events (chunk/thought and everything else) are droppable — the FE's
-// (hostId,seq) gap-pull repairs them.
-//
-// The set MUST cover every event the FE treats as a turn terminal or a
-// pending-interaction transition (see capri-fe store/chat/turnLifecycle.ts
-// TURN_TERMINAL_TYPES + events/turnEnd.ts): dropping "cancelled" /
-// "prompt_complete" leaves the composer stuck on "Responding…" with no
-// later event to reveal the gap, and a dropped session-scoped "error"
-// hides the failure entirely.
-var criticalEventTypes = map[string]struct{}{
-	"done":                    {},
-	"turn_completed":          {},
-	"cancelled":               {},
-	"prompt_complete":         {},
-	"error":                   {},
-	"client_request":          {},
-	"client_request_resolved": {},
-}
-
 // terminalToolUpdateKey flags the raw-path Event of a tool call's terminal
 // update. Host events reach the hub as opaque bytes (see rawWireKey), so
 // criticalEvent cannot see the nested status unless ingest lifts it. The
@@ -425,8 +405,7 @@ func criticalEvent(ev Event) bool {
 		return true
 	}
 	t, _ := ev["type"].(string)
-	_, ok := criticalEventTypes[t]
-	return ok
+	return events.Trait(t).HubCritical
 }
 
 // deliver is one subscriber's fan-out step: a non-blocking append to this

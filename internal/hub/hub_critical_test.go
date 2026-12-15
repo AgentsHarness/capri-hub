@@ -35,9 +35,12 @@ func TestCriticalEventTypesCoverFETurnTerminals(t *testing.T) {
 			t.Errorf("%q must never be dropped to a slow subscriber", typ)
 		}
 	}
-	for _, typ := range []string{"chunk", "thought", "user_chunk", "usage", "status"} {
+	for _, typ := range []string{
+		"chunk", "thought", "user_chunk", "usage", "status", "tool_call_update",
+		"subagent_finished", "task_completed", "future_kind",
+	} {
 		if criticalEvent(Event{"type": typ}) {
-			t.Errorf("%q is streaming noise and stays droppable", typ)
+			t.Errorf("%q must not occupy the reserved slots", typ)
 		}
 	}
 }

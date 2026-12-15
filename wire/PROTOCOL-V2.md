@@ -108,11 +108,11 @@ Both transports use one shape: the host writes `hello` as the first frame.
 ```json
 {"v":3,"type":"hello","epoch":7,"token":"...",
  "resume":{"up":41,"down":17},
- "caps":{"capabilityVersion":11,"deflate":true,"transportUnits":true,"relayAck":true}}
+ "caps":{"capabilityVersion":12,"deflate":true,"transportUnits":true,"relayAck":true}}
 ```
 
 - `caps.capabilityVersion` declares the Host session API version. After
-  authentication, the hub rejects missing versions and versions below 11
+  authentication, the hub rejects missing versions and versions below 12
   before attaching the session. An offline device reports `upgradeRequired`
   until a supported Host connects. The framing version remains 3.
 - `resume.up`: on a new epoch, the retired high-water mark (the last event

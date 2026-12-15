@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -10,33 +11,48 @@ import (
 )
 
 // Return only the watched session's runtime and its read capabilities.
-func guestActivityCatalog(raw, out map[string]any, runtimeID string) {
-	runtimes, ok := raw["runtimes"].([]any)
-	if runtimeID != "" {
-		out["runtimeId"] = runtimeID
+func guestActivityCatalog(runtimes []capri.RuntimeInfo, runtimeID string) []capri.GuestRuntimeInfo {
+	if runtimeID == "" {
+		return nil
 	}
-	if !ok || runtimeID == "" {
-		return
-	}
-	catalog := []any{}
-	for _, entry := range runtimes {
-		item, _ := entry.(map[string]any)
-		id, _ := item["id"].(string)
-		if id != runtimeID {
+	for _, info := range runtimes {
+		if info.ID != runtimeID {
 			continue
 		}
-		caps, _ := item["capabilities"].(map[string]any)
 		allowed := map[string]bool{}
-		for _, k := range []string{capri.TaskList, capri.SubagentList, capri.TaskProbe, capri.TaskOutput, capri.SessionInfo, capri.SessionStats, capri.SessionUsage, capri.ContextUsageCap} {
-			if val, ok := caps[k].(bool); ok {
-				allowed[k] = val
+		for _, key := range []string{capri.TaskList, capri.SubagentList, capri.TaskProbe, capri.TaskOutput,
+			capri.SessionInfo, capri.SessionStats, capri.SessionUsage, capri.ContextUsageCap} {
+			if value, ok := info.Capabilities[key]; ok {
+				allowed[key] = value
 			}
 		}
-		catalog = append(catalog, map[string]any{"id": id, "available": item["available"] == true, "capabilityVersion": item["capabilityVersion"], "capabilities": allowed})
+		return []capri.GuestRuntimeInfo{{
+			ID: info.ID, Name: info.Name, Available: info.Available, CapabilityVersion: info.CapabilityVersion, Capabilities: allowed,
+		}}
 	}
-	if len(catalog) > 0 {
-		out["runtimes"] = catalog
+	return nil
+}
+
+// A filtered registry can supply rows, but loses authority over absence. Never
+// project payloads or authorize child sessions from a failed source.
+func guestSource[T any](source *capri.ActivitySource[T], reject func(T) bool) {
+	if source.State != capri.ActivityOK || source.Items == nil {
+		source.Items = []T{}
+		source.Complete = false
+		if source.State == capri.ActivityUnsupported {
+			source.Reason = ""
+		} else {
+			source.State = capri.ActivityFailed
+			if source.Reason != "timeout" {
+				source.Reason = "unavailable"
+			}
+		}
+		return
 	}
+	source.Reason = ""
+	count := len(source.Items)
+	source.Items = slices.DeleteFunc(source.Items, reject)
+	source.Complete = source.Complete && count == len(source.Items)
 }
 
 func guestActivity(h *hub.Hub, host, target string, body []byte) ([]byte, error) {
@@ -48,36 +64,32 @@ func guestActivity(h *hub.Hub, host, target string, body []byte) ([]byte, error)
 		return nil, errors.New("invalid activity target")
 	}
 	a := &data.Result
-	taskCount := len(a.Tasks.Items)
-	a.Tasks.Items = slices.DeleteFunc(a.Tasks.Items, func(t capri.ActivityTask) bool { return t.SessionID != target || t.TaskID == "" })
-	if len(a.Tasks.Items) != taskCount {
-		a.Tasks.Complete = false
-	}
-	if !a.Tasks.Complete || !a.Probe.Complete || a.Tasks.State != "ok" || a.Probe.State != "ok" {
-		a.Detached = nil
-	}
-	agentCount := len(a.Subagents.Items)
-	a.Subagents.Items = slices.DeleteFunc(a.Subagents.Items, func(row capri.ActivitySubagent) bool {
-		return row.ParentSessionID != target || row.SubagentID == "" || row.ChildSessionID == target || a.Subagents.State != "ok"
+	guestSource(&a.Tasks, func(row capri.ActivityTask) bool {
+		return row.SessionID != target || row.TaskID == ""
 	})
-	if len(a.Subagents.Items) != agentCount {
-		a.Subagents.Complete = false
-	}
-	// Process identities and raw logs are not needed to suppress duplicate
-	// history rows. Only list an ID in the hint when the probe also saw it.
-	alive := map[string]bool{}
+	guestSource(&a.Subagents, func(row capri.ActivitySubagent) bool {
+		return row.ParentSessionID != target || row.SubagentID == "" || row.ChildSessionID == target
+	})
+	guestSource(&a.Probe, func(row capri.ActivityProcess) bool { return row.TaskID == "" })
+	// Only task IDs are needed to suppress duplicate history rows.
+	unowned := map[string]bool{}
 	for i, p := range a.Probe.Items {
-		alive[p.TaskID] = true
+		unowned[p.TaskID] = true
 		a.Probe.Items[i] = capri.ActivityProcess{TaskID: p.TaskID}
 	}
-	if a.Detached != nil {
-		detached := []capri.ActivityProcess{}
-		for _, p := range *a.Detached {
-			if alive[p.TaskID] {
-				detached = append(detached, capri.ActivityProcess{TaskID: p.TaskID})
+	for _, task := range a.Tasks.Items {
+		delete(unowned, task.TaskID)
+	}
+	if !a.Tasks.Complete || !a.Probe.Complete {
+		a.Detached = nil
+	} else if a.Detached != nil {
+		for i, p := range *a.Detached {
+			if !unowned[p.TaskID] {
+				a.Detached = nil
+				break
 			}
+			(*a.Detached)[i] = capri.ActivityProcess{TaskID: p.TaskID}
 		}
-		a.Detached = &detached
 	}
 	for _, row := range a.Subagents.Items {
 		h.NoteGuestChild(host, target, row.ChildSessionID)
@@ -86,43 +98,30 @@ func guestActivity(h *hub.Hub, host, target string, body []byte) ([]byte, error)
 }
 
 func guestTaskOutput(target string, request, body []byte) ([]byte, error) {
-	var obj map[string]any
-	if err := json.Unmarshal(body, &obj); err != nil {
+	var response struct {
+		OK        bool            `json:"ok"`
+		SessionID string          `json:"sessionId"`
+		Task      json.RawMessage `json:"task"`
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
 		return nil, err
 	}
-	if obj["ok"] != true {
+	if !response.OK {
 		return []byte(`{"ok":false}`), nil
 	}
-	if id, _ := obj["sessionId"].(string); id != "" && id != target {
-		return nil, errors.New("invalid target")
-	}
-	result := map[string]any{"ok": true, "sessionId": target}
-	raw, _ := obj["task"].(map[string]any)
 	var req capri.ActivityRequest
-	if json.Unmarshal(request, &req) != nil || req.TaskID == "" || raw == nil || !activityOwner(raw, target) || raw["taskId"] != req.TaskID {
+	if json.Unmarshal(request, &req) != nil || req.SessionID != target || req.TaskID == "" ||
+		response.SessionID != "" && response.SessionID != target {
+		return nil, errors.New("invalid output target")
+	}
+	var task capri.TaskLog
+	decoder := json.NewDecoder(bytes.NewReader(response.Task))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&task) != nil || task.TaskID != req.TaskID || task.Completed && task.Running {
 		return nil, errors.New("invalid output owner")
 	}
-	task := publicActivityFields(raw, "command", "description", "output", "completed", "running", "failed", "truncated")
-	task["taskId"] = req.TaskID
-	result["task"] = task
-	return json.Marshal(result)
-}
-
-func activityOwner(row map[string]any, target string) bool {
-	for _, key := range []string{"owner_session_id", "ownerSessionId", "session_id", "sessionId", "parentSessionId", "parent_session_id"} {
-		if id, ok := row[key].(string); ok && id != "" && id != target {
-			return false
-		}
-	}
-	return true
-}
-
-func publicActivityFields(row map[string]any, keys ...string) map[string]any {
-	out := map[string]any{}
-	for _, key := range keys {
-		if val, ok := row[key]; ok {
-			out[key] = val
-		}
-	}
-	return out
+	// Explicitly select what a guest sees, including when TaskLog grows.
+	public := capri.TaskLog{TaskID: task.TaskID, Command: task.Command, Description: task.Description,
+		Output: task.Output, Completed: task.Completed, Running: task.Running, Failed: task.Failed, Truncated: task.Truncated}
+	return json.Marshal(map[string]any{"ok": true, "sessionId": target, "task": public})
 }

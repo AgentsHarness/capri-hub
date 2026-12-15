@@ -127,7 +127,8 @@ type Example struct {
 	for _, extra := range []string{
 		"//capri:enum Mode\nconst Again = \"fast\"",
 		"//capri:enum Missing\nconst Other = \"other\"",
-		"type Broken Undefined", "type Broken SessionState", "type Broken []byte",
+		`func (*Example) MarshalJSON() ([]byte, error) { return nil, nil }`,
+		"type Broken Undefined", "type Broken []byte",
 		`type Broken struct { Value string }`,
 		`type Broken struct { A, B int "json:\"id\"" }`,
 		`type Broken struct { Target "json:\"target\"" }`,

@@ -8,42 +8,31 @@ import (
 	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
-// GuestInteractionKind is a closed vocabulary. Never copy arbitrary methods
-// or provider-supplied kind strings into a guest-visible summary.
-func GuestInteractionKind(req map[string]any) string {
+// Historical envelopes can predate the public interaction kind. Recognize
+// native carriers here only to remove sensitive content from guest replay.
+func historicalInteraction(req map[string]any) bool {
 	params, _ := req["params"].(map[string]any)
 	kind, _ := req["interactionKind"].(string)
 	if kind == "" {
 		kind, _ = params["interactionKind"].(string)
 	}
-	switch kind {
-	case "permission", "select", "question", "questions", "input", "editor", "plan", "folder_trust", "diff_review", "mcp_elicit":
-		return kind
-	case "":
-		method, _ := req["method"].(string)
-		switch strings.TrimPrefix(method, "_") {
-		case "session/request_permission":
-			return "permission"
-		case "x.ai/ask_user_question":
-			return "question"
-		case "x.ai/exit_plan_mode":
-			return "plan"
-		case "x.ai/folder_trust/request":
-			return "folder_trust"
-		case "x.ai/diff_review":
-			return "diff_review"
-		case "x.ai/mcp/elicit":
-			return "mcp_elicit"
-		}
+	if (capri.PendingReq{InteractionKind: kind}).GuestKind() != capri.GuestOther {
+		return true
 	}
-	return "other"
+	method, _ := req["method"].(string)
+	switch strings.TrimPrefix(method, "_") {
+	case "session/request_permission", "x.ai/ask_user_question", "x.ai/exit_plan_mode",
+		"x.ai/folder_trust/request", "x.ai/diff_review", "x.ai/mcp/elicit":
+		return true
+	}
+	return false
 }
 
 func interactionEnvelope(row map[string]any) bool {
 	if row == nil {
 		return false
 	}
-	if capri.InteractionTool(row) || GuestInteractionKind(row) != "other" {
+	if capri.InteractionTool(row) || historicalInteraction(row) {
 		return true
 	}
 	for _, field := range []string{"type", "sessionUpdate", "method"} {

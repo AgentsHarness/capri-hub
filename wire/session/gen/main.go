@@ -13,7 +13,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,6 +85,10 @@ func generate(dir string) (*generated, error) {
 			return nil, err
 		}
 		for _, decl := range f.Decls {
+			// Generated fields must describe the JSON actually sent on the wire.
+			if method, ok := decl.(*ast.FuncDecl); ok && method.Recv != nil && method.Name.Name == "MarshalJSON" {
+				return nil, fmt.Errorf("%s: custom MarshalJSON bypasses the session schema, use an explicit payload", file)
+			}
 			group, ok := decl.(*ast.GenDecl)
 			if !ok {
 				continue
@@ -93,7 +96,7 @@ func generate(dir string) (*generated, error) {
 			if group.Tok == token.TYPE {
 				for _, spec := range group.Specs {
 					typ := spec.(*ast.TypeSpec)
-					if typ.Name.IsExported() && !separateContract(typ.Name.Name) {
+					if typ.Name.IsExported() {
 						payloads.types[typ.Name.Name] = typ
 					}
 				}
@@ -136,19 +139,11 @@ func generate(dir string) (*generated, error) {
 	b.WriteString("export type Capability = typeof CAPABILITIES[number]\n")
 	b.WriteString("export type ExtensionKey = Extract<Capability, `${string}.${string}`>\n\n")
 	write("EXTENSION_REQUIRES", dependencies)
-	b.WriteString("export type WorkspaceCapabilities = {\n  version: number\n")
-	for _, field := range reflect.VisibleFields(reflect.TypeFor[session.WorkspaceCapabilities]()) {
-		if field.Type.Kind() == reflect.Bool {
-			key, _, _ := strings.Cut(field.Tag.Get("json"), ",")
-			fmt.Fprintf(&b, "  %s?: boolean\n", key)
-		}
-	}
-	b.WriteString("}\n")
 	types, err := payloads.render()
 	if err != nil {
 		return nil, err
 	}
-	return &generated{metadata: b.Bytes(), payloads: types}, nil
+	return &generated{metadata: bytes.TrimSuffix(b.Bytes(), []byte("\n")), payloads: types}, nil
 }
 
 // Capability keys and enums have separate namespaces. Only paths and

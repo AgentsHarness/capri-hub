@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AgentsHarness/capri-hub/internal/hub"
 	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
@@ -73,13 +74,12 @@ func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
 			}
 		})
 	}
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"worker","available":true,"capabilityVersion":11,"capabilities":{"taskList":true,"taskKill":true}},{"id":"private"}]}`), &raw); err != nil {
+	var raw capri.HostSnapshot
+	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"worker","available":true,"capabilityVersion":12,"capabilities":{"taskList":true,"taskKill":true}},{"id":"private"}]}`), &raw); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"worker", ""} {
-		out := map[string]any{}
-		guestActivityCatalog(raw, out, id)
+		out := guestActivityCatalog(raw.Runtimes, id)
 		data, _ := json.Marshal(out)
 		if strings.Contains(string(data), "private") || strings.Contains(string(data), "taskKill") || strings.Contains(string(data), "taskList") != (id != "") {
 			t.Fatal(string(data))
@@ -88,14 +88,70 @@ func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
 }
 
 func TestGuestIgnoresPrivateAndUnknownExtensions(t *testing.T) {
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"sample","available":true,"capabilityVersion":11,"capabilities":{"taskList":true,"grokExtensions":true,"grok.memory":true,"host.goal.manage":true,"future.action":true}}]}`), &raw); err != nil {
+	var raw capri.HostSnapshot
+	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"sample","available":true,"capabilityVersion":12,"capabilities":{"taskList":true,"grokExtensions":true,"grok.memory":true,"host.goal.manage":true,"future.action":true}}]}`), &raw); err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]any{}
-	guestActivityCatalog(raw, out, "sample")
+	out := guestActivityCatalog(raw.Runtimes, "sample")
 	encoded, _ := json.Marshal(out)
 	if !strings.Contains(string(encoded), `"taskList":true`) || strings.Contains(string(encoded), "grok") || strings.Contains(string(encoded), "goal") || strings.Contains(string(encoded), "future") {
 		t.Fatal(string(encoded))
+	}
+}
+
+func TestGuestActivitySourceAuthority(t *testing.T) {
+	h := hub.NewWithDir(t.TempDir())
+	read := func(snapshot capri.Activity) capri.Activity {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"ok": true, "result": snapshot})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := guestActivity(h, "h1", "s1", body)
+		var response struct{ Result capri.Activity }
+		if err != nil || json.Unmarshal(out, &response) != nil || strings.Contains(string(out), "secret") {
+			t.Fatal(string(out), err)
+		}
+		return response.Result
+	}
+	probe := []capri.ActivityProcess{{TaskID: "task", PID: 42, Command: "secret"}}
+	snapshot := capri.Activity{SessionID: "s1", RuntimeID: "worker", Detached: &probe,
+		Tasks:     capri.ActivitySource[capri.ActivityTask]{State: capri.ActivityFailed, Reason: "secret", Complete: true, Items: []capri.ActivityTask{{SessionID: "s1", TaskID: "secret"}}},
+		Probe:     capri.ActivitySource[capri.ActivityProcess]{State: capri.ActivityOK, Complete: true, Items: probe},
+		Subagents: capri.ActivitySource[capri.ActivitySubagent]{State: capri.ActivityUnsupported, Complete: true, Items: []capri.ActivitySubagent{{ParentSessionID: "s1", SubagentID: "secret", ChildSessionID: "child"}}},
+	}
+	if got := read(snapshot); got.Tasks.Complete || got.Tasks.Reason != "unavailable" || got.Detached != nil || got.Subagents.Complete || h.GuestParentOf("h1", "child") != "" {
+		t.Fatal(got)
+	}
+	snapshot.Tasks = capri.ActivitySource[capri.ActivityTask]{State: capri.ActivityOK, Complete: true}
+	if got := read(snapshot); got.Tasks.Complete || got.Detached != nil {
+		t.Fatalf("missing items treated as a complete empty page: %+v", got)
+	}
+	snapshot.Tasks.Items = []capri.ActivityTask{}
+	if got := read(snapshot); got.Detached == nil || len(*got.Detached) != 1 || (*got.Detached)[0] != (capri.ActivityProcess{TaskID: "task"}) {
+		t.Fatal(got)
+	}
+	snapshot.Tasks.Items = []capri.ActivityTask{{TaskID: "task", SessionID: "s1"}}
+	if got := read(snapshot); got.Detached != nil {
+		t.Fatal("owned task cannot be detached", got)
+	}
+	snapshot.Detached = &[]capri.ActivityProcess{}
+	if got := read(snapshot); got.Detached == nil || len(*got.Detached) != 0 {
+		t.Fatal("empty hint lost", got)
+	}
+}
+
+func TestGuestTaskLogRejectsMismatchedOwnershipAndTypes(t *testing.T) {
+	request := []byte(`{"sessionId":"s1","taskId":"a"}`)
+	for _, body := range []string{
+		`{"ok":true,"sessionId":"other","task":{"taskId":"a"}}`,
+		`{"ok":true,"task":{"taskId":"a","sessionId":"other"}}`,
+		`{"ok":true,"task":{"taskId":"a","owner_session_id":"other"}}`,
+		`{"ok":true,"task":{"taskId":"a","output":{"secret":true}}}`,
+		`{"ok":true,"task":{"taskId":"a","running":true,"completed":true}}`,
+	} {
+		if _, err := guestTaskOutput("s1", request, []byte(body)); err == nil {
+			t.Fatal(body)
+		}
 	}
 }

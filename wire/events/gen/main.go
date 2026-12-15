@@ -1,100 +1,117 @@
-// Command gen renders acp-hub/wire/events/events.json into the frontend's
-// TypeScript mirror. Run it from the events directory:
-//
-//	go run ./gen -out ../../../acp-fe/src/api/types/events.generated.ts
-//
-// The output is sorted by wire type so regeneration produces no noise.
+// Command gen exports the event contract. From wire/events, run go run ./gen
+// to update the TypeScript mirror, or go run ./gen -check to verify it.
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
-	"sort"
-	"strings"
+	"slices"
+
+	"github.com/AgentsHarness/capri-hub/wire/events"
 )
-
-type trait struct {
-	Droppable     bool   `json:"droppable"`
-	Trimmable     bool   `json:"trimmable"`
-	Terminal      bool   `json:"terminal"`
-	SessionScoped bool   `json:"sessionScoped"`
-	Render        string `json:"render"`
-}
-
-type table struct {
-	Version int              `json:"version"`
-	Kinds   map[string]trait `json:"kinds"`
-}
 
 func main() {
 	in := flag.String("in", "events.json", "path to events.json")
 	out := flag.String("out", "../../../acp-fe/src/api/types/events.generated.ts", "output TypeScript file")
+	check := flag.Bool("check", false, "fail without writing if the generated contract differs")
 	flag.Parse()
+	if err := generate(*in, *out, *check); err != nil {
+		fmt.Fprintln(os.Stderr, "gen:", err)
+		os.Exit(1)
+	}
+}
 
-	raw, err := os.ReadFile(*in)
+func generate(in, out string, check bool) error {
+	raw, err := os.ReadFile(in)
 	if err != nil {
-		fatal(err)
+		return err
 	}
-	var t table
-	if err := json.Unmarshal(raw, &t); err != nil {
-		fatal(fmt.Errorf("%s: %w", *in, err))
+	table, err := events.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", in, err)
 	}
-	if len(t.Kinds) == 0 {
-		fatal(fmt.Errorf("%s: no kinds", *in))
+	data := render(table)
+	if !check {
+		return os.WriteFile(out, data, 0o644)
 	}
-
-	names := make([]string, 0, len(t.Kinds))
-	for name, tr := range t.Kinds {
-		switch tr.Render {
-		case "typed", "generic", "ignored":
-		default:
-			fatal(fmt.Errorf("%s: invalid render %q", name, tr.Render))
-		}
-		names = append(names, name)
+	current, err := os.ReadFile(out)
+	if err != nil {
+		return err
 	}
-	sort.Strings(names)
-
-	var b strings.Builder
-	b.WriteString(`/**
- * 由 acp-hub/wire/events/gen 从 events.json 生成，禁止手改。
- * 重新生成：cd acp-hub/wire/events && go run ./gen
- */
-
-export type HostEventRender = 'typed' | 'generic' | 'ignored'
-
-export type HostEventTrait = {
-  readonly droppable: boolean
-  readonly trimmable: boolean
-  readonly terminal: boolean
-  readonly sessionScoped: boolean
-  readonly render: HostEventRender
+	if !bytes.Equal(current, data) {
+		return fmt.Errorf("%s is stale, run go run ./gen", out)
+	}
+	return nil
 }
 
-export const HOST_EVENT_TRAITS: Readonly<Record<string, HostEventTrait>> = {
+func render(table events.Table) []byte {
+	var b bytes.Buffer
+	b.WriteString(`// Generated from acp-hub/wire/events/events.json. Do not edit.
+// From wire/events run go run ./gen to update or go run ./gen -check to verify.
+
 `)
-	for _, name := range names {
-		tr := t.Kinds[name]
-		fmt.Fprintf(&b, "  '%s': { droppable: %t, trimmable: %t, terminal: %t, sessionScoped: %t, render: '%s' },\n",
-			name, tr.Droppable, tr.Trimmable, tr.Terminal, tr.SessionScoped, tr.Render)
-	}
-	b.WriteString("}\n\n")
-	b.WriteString("/** render: \"ignored\" 的事件：FE 已知且有意不渲染。 */\n")
-	b.WriteString("export const SILENT_HOST_TYPES: ReadonlySet<string> = new Set([\n")
-	for _, name := range names {
-		if t.Kinds[name].Render == "ignored" {
-			fmt.Fprintf(&b, "  '%s',\n", name)
+	fmt.Fprintf(&b, "export const HOST_EVENT_VERSION = %d\n\n", table.Version)
+	fmt.Fprintf(&b, "export type HostEventRender = %q | %q | %q\n", events.RenderTyped, events.RenderGeneric, events.RenderIgnored)
+	// Marshal the same struct for the default and every type. Optional catalog
+	// flags become explicit false values on the TypeScript side, just as in Go.
+	traits := func(tr events.Traits) []byte {
+		data, err := json.Marshal(tr)
+		if err != nil {
+			panic(err)
 		}
+		return data
 	}
-	b.WriteString("])\n")
-
-	if err := os.WriteFile(*out, []byte(b.String()), 0o644); err != nil {
-		fatal(err)
-	}
+	fmt.Fprintf(&b, "\nexport const DEFAULT_HOST_EVENT_TRAIT = %s as const\n", traits(table.Default))
+	b.WriteString(`
+export type HostEventTrait = {
+  readonly [K in keyof typeof DEFAULT_HOST_EVENT_TRAIT]: K extends 'render' ? HostEventRender : boolean
 }
 
-func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "gen:", err)
-	os.Exit(1)
+export const HOST_EVENT_TRAITS = {
+`)
+	for _, name := range slices.Sorted(maps.Keys(table.Kinds)) {
+		fmt.Fprintf(&b, "  %q: %s,\n", name, traits(table.Kinds[name]))
+	}
+	b.WriteString(`} as const satisfies Readonly<Record<string, HostEventTrait>>
+
+export type HostEventType = keyof typeof HOST_EVENT_TRAITS
+
+export function isHostEventType(type: string): type is HostEventType {
+  return Object.hasOwn(HOST_EVENT_TRAITS, type)
+}
+
+export function hostEventTrait(type: string): HostEventTrait {
+  return isHostEventType(type) ? HOST_EVENT_TRAITS[type] : DEFAULT_HOST_EVENT_TRAIT
+}
+
+const types = Object.keys(HOST_EVENT_TRAITS) as HostEventType[]
+export const SILENT_HOST_TYPES: ReadonlySet<string> = new Set(
+  types.filter(type => HOST_EVENT_TRAITS[type].render === 'ignored'),
+)
+export const TURN_TERMINAL_TYPES: ReadonlySet<string> = new Set(
+  types.filter(type => HOST_EVENT_TRAITS[type].turnTerminal),
+)
+
+type ForwardedUpdateType = {
+  [T in HostEventType]: (typeof HOST_EVENT_TRAITS)[T]['forwardUpdate'] extends true ? T : never
+}[HostEventType]
+
+export const FORWARDED_UPDATE_TYPES: readonly ForwardedUpdateType[] = types.filter(
+  (type): type is ForwardedUpdateType => HOST_EVENT_TRAITS[type].forwardUpdate,
+)
+
+export type ForwardedSessionUpdate = {
+  [T in ForwardedUpdateType]: {
+    type: T
+    sessionId?: string
+    update: { sessionUpdate: T } & Record<string, unknown>
+    meta?: Record<string, unknown>
+  }
+}[ForwardedUpdateType]
+`)
+	return b.Bytes()
 }

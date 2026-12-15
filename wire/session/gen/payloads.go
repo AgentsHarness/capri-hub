@@ -20,16 +20,6 @@ type payloadSchema struct {
 	enums map[string][]string
 }
 
-// The status snapshot contains a custom SessionState.MarshalJSON, the event
-// stream has its own schema and the workspace flags are in the metadata file.
-func separateContract(name string) bool {
-	switch name {
-	case "Status", "SessionState", "ClientCaps", "FSCaps", "Event", "WorkspaceCapabilities":
-		return true
-	}
-	return false
-}
-
 func (s payloadSchema) render() ([]byte, error) {
 	var out bytes.Buffer
 	out.WriteString(header)
