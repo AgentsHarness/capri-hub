@@ -4,6 +4,8 @@ import "strings"
 
 // Extension names describe known, compiled actions. No URLs or executable
 // entry points are negotiated. A read grant alone never permits a mutation.
+//
+//capri:since 9
 const (
 	LiteralSlashBlock   = "literalSlashBlock"
 	QueueShell          = "queueShell"
@@ -53,6 +55,23 @@ const (
 	GrokSearch          = "grok.search"
 )
 
+// LegacyExtensionGrant projects the pre-v10 provider API and its two
+// unqualified flags. Other namespaces are authorized by the registered
+// action or Host capability, independently of the old group switch.
+func LegacyExtensionGrant(info RuntimeInfo, key string, bound bool) (enabled, handled bool) {
+	owner := bound && info.Available && info.ID == "grok"
+	switch {
+	case key == GrokExtensions:
+		return owner && info.Capabilities[key], true
+	case key == Billing:
+		return owner && NativeExtensionAllowed(info.Capabilities, GrokBilling), true
+	case strings.HasPrefix(key, "grok."):
+		return owner && NativeExtensionAllowed(info.Capabilities, key), true
+	default:
+		return false, false
+	}
+}
+
 // NativeExtensionAllowed resolves dependencies after the Host has verified
 // that this driver owns the in-process native backend. The legacy group can
 // veto these actions but cannot grant them.
@@ -63,16 +82,23 @@ func NativeExtensionAllowed(caps map[string]bool, key string) bool {
 	if !caps[key] {
 		return false
 	}
+	base := NativeExtensionDependency(key)
+	return base == "" || caps[base]
+}
+
+// NativeExtensionDependency also supplies the generated client contract.
+// An empty result means the action has no additional required grant.
+func NativeExtensionDependency(key string) string {
 	if base, management := strings.CutSuffix(key, ".manage"); management {
-		return caps[base]
+		return base
 	}
 	switch key {
 	case GrokMode:
-		return caps[Permissions]
+		return Permissions
 	case GrokBilling:
-		return caps[Billing]
+		return Billing
 	case GrokMcpCall, GrokMcpAuth:
-		return caps[GrokMcp]
+		return GrokMcp
 	}
-	return true
+	return ""
 }

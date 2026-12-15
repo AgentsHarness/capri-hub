@@ -9,6 +9,7 @@ import (
 	"github.com/AgentsHarness/capri-hub/wire"
 	"log"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -48,7 +49,8 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	start := time.Now()
 	reqID := fmt.Sprintf("%d", h.nextReq.Add(1))
 	h.relayStats.begin()
-	log.Printf("[relay] req=%s boot=%d host=%s begin method=%s path=%s body=%dB", reqID, h.hubBoot, hostID, method, path, len(body))
+	logPath, _, _ := strings.Cut(path, "?")
+	log.Printf("[relay] req=%s boot=%d host=%s begin method=%s path=%s body=%dB", reqID, h.hubBoot, hostID, method, logPath, len(body))
 	defer func() {
 		status := resp.Status
 		if err != nil {

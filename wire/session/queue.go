@@ -1,8 +1,23 @@
 package session
 
+const (
+	QueueRemovePath      = "/api/queue/remove"
+	QueueClearPath       = "/api/queue/clear"
+	QueueReorderPath     = "/api/queue/reorder"
+	QueueEditPath        = "/api/queue/edit"
+	QueueInterjectPath   = "/api/queue/interject"
+	QueueHoldEditPath    = "/api/queue/hold-edit"
+	QueueReleaseEditPath = "/api/queue/release-edit"
+	InterjectPath        = "/api/interject"
+)
+
 // Queue ownership and operations are independent. Steer and FollowUp opt
 // into busy prompt delivery. Interject is a separate text-only request.
+//
+//capri:since 6
 const (
+	Steer                    = "steer"
+	FollowUp                 = "followUp"
 	HostQueue                = "hostQueue"
 	QueueEdit                = "queueEdit"
 	QueueRemove              = "queueRemove"

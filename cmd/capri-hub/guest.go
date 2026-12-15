@@ -10,6 +10,7 @@ import (
 	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -354,7 +355,27 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 				return
 			}
 		}
-		hostID := r.URL.Query().Get("host")
+		query, queryErr := url.ParseQuery(r.URL.RawQuery)
+		path := r.URL.Path
+		if !ident.isGuest() && r.Method == http.MethodGet && strings.HasPrefix(path, capri.ExtensionPrefix) {
+			// Only forward the extension target. Hub routing, credentials and
+			// guest session selection stay here. Keep repeated values so the
+			// Host rejects ambiguous targets exactly as on a direct request.
+			if queryErr != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_extension_target"})
+				return
+			}
+			target := url.Values{}
+			for _, field := range capri.ExtensionTargetFields() {
+				target[field] = query[field]
+			}
+			path = (&url.URL{Path: path, RawQuery: target.Encode()}).RequestURI()
+			if len(path) > http.DefaultMaxHeaderBytes {
+				writeJSON(w, http.StatusRequestURITooLong, map[string]bool{"ok": false})
+				return
+			}
+		}
+		hostID := query.Get("host")
 		if hostID == "" {
 			hostID = ident.defaultHost(h)
 		}
@@ -403,7 +424,7 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 		if idemKey != "" {
 			opts = hub.DispatchOptions{IdemKey: idemKey, IdemScope: ident.idemScope()}
 		}
-		resp, err := h.DispatchOpts(r.Context(), hostID, r.Method, r.URL.Path, body, opts)
+		resp, err := h.DispatchOpts(r.Context(), hostID, r.Method, path, body, opts)
 		if err != nil {
 			var re *hub.RelayError
 			if errors.As(err, &re) {
@@ -451,7 +472,7 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 				info.SessionID = relayedSessionID(body)
 				respBody, _ = json.Marshal(info)
 			case capri.StatusPath:
-				respBody = redactGuestStatus(ident, hostID, r.URL.Query().Get("session"), respBody)
+				respBody = redactGuestStatus(ident, hostID, query.Get("session"), respBody)
 			case capri.UpdatesPath:
 				// 访客读历史时才补父子关系：早于本次页面打开（或早于 hub
 				// 重启）派出的子代理，subagent_spawned 事件没经过本进程，

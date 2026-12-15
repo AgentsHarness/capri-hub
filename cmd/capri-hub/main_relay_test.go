@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +19,72 @@ import (
 	"github.com/AgentsHarness/capri-hub/wire"
 	"github.com/coder/websocket"
 )
+
+func TestRelayExtensionTarget(t *testing.T) {
+	f := newGuestFixture(t)
+	target := url.Values{
+		"sessionId": {"s+1&token=embedded"}, "session_id": {"legacy"}, "runtimeId": {"grok"},
+		"sourceSessionId": {"source"}, "cwd": {"/repo/目录 +?#"}, "sourceCwd": {"/second"},
+	}
+	query := "?host=h2&token=private&session=guest&ticket=secret&extra=x&" + target.Encode()
+	for _, path := range []string{"/api/extensions/grok/agents", "/api/extensions/grok/personas"} {
+		res, out := f.do(t, f.admin, http.MethodGet, path+query, nil)
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("%s: %d %v", path, res.StatusCode, out)
+		}
+		got, err := url.ParseRequestURI(out["echo"].(map[string]any)["path"].(string))
+		if err != nil || got.Path != path || !reflect.DeepEqual(got.Query(), target) {
+			t.Fatalf("unexpected relayed target %v (%v)", got, err)
+		}
+	}
+	// Preserve ambiguity for the Host's normal duplicate-target check.
+	const agents = "/api/extensions/grok/agents"
+	_, out := f.do(t, f.admin, http.MethodGet, agents+"?host=h2&cwd=&cwd=second", nil)
+	if got := out["echo"].(map[string]any)["path"]; got != agents+"?cwd=&cwd=second" {
+		t.Errorf("repeated cwd dropped: %v", got)
+	}
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/agents"},
+		{http.MethodGet, "/api/host/goal/status"},
+		{http.MethodPost, "/api/extensions/grok/personas"},
+	} {
+		_, out := f.do(t, f.admin, tc.method, tc.path+query, nil)
+		if got := out["echo"].(map[string]any)["path"]; got != tc.path {
+			t.Errorf("%s %s forwarded query: %v", tc.method, tc.path, got)
+		}
+	}
+	res, _ := f.do(t, f.admin, http.MethodGet, agents+"?host=h2&cwd=%zz", nil)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("malformed target status = %d", res.StatusCode)
+	}
+	// A raw slash expands to %2F when encoded for the loopback request.
+	res, _ = f.do(t, f.admin, http.MethodGet, agents+"?host=h2&cwd="+strings.Repeat("/", http.DefaultMaxHeaderBytes/2), nil)
+	if res.StatusCode != http.StatusRequestURITooLong {
+		t.Errorf("oversize encoded target status = %d", res.StatusCode)
+	}
+	f.host2.mu.Lock()
+	defer f.host2.mu.Unlock()
+	if len(f.host2.seen) != 6 {
+		t.Errorf("selected host received %d requests, want 6", len(f.host2.seen))
+	}
+}
+
+func TestGuestCannotRelayProviderOrGoal(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, path := range []string{"/api/extensions", "/api/extensions/grok/agents", "/api/extensions/grok/plan", "/api/host/goal/status", "/api/host/goal/set"} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			res, _ := f.do(t, f.guest.Token, method, path+"?host=h1&sessionId=s1", map[string]string{"sessionId": "s1"})
+			if res.StatusCode != http.StatusForbidden {
+				t.Errorf("guest %s %s: %d", method, path, res.StatusCode)
+			}
+		}
+	}
+	f.host1.mu.Lock()
+	defer f.host1.mu.Unlock()
+	if len(f.host1.seen) != 0 {
+		t.Errorf("guest requests reached host: %+v", f.host1.seen)
+	}
+}
 
 func TestHandleRelayOfflineDeliveryCode(t *testing.T) {
 	h := hub.NewWithDir("")

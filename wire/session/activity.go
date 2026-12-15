@@ -1,7 +1,21 @@
 package session
 
 const (
-	ActivityPath       = "/api/session/activity"
+	ActivityPath           = "/api/session/activity"
+	SubagentCancelPath     = "/api/subagent-cancel"
+	SubagentMessagePath    = "/api/subagent/message"
+	TaskKillPath           = "/api/task-kill"
+	TaskOutputPath         = "/api/task-output"
+	TerminalBackgroundPath = "/api/terminal/background"
+
+	// Compatibility reads for clients or Hosts predating activity snapshots.
+	RunningTasksPath = "/api/session-running-tasks"
+	TaskListPath     = "/api/task-list"
+	SubagentListPath = "/api/subagent/list-running"
+)
+
+//capri:since 8
+const (
 	TaskList           = "taskList"
 	SubagentList       = "subagentList"
 	TaskProbe          = "taskProbe"

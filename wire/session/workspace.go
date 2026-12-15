@@ -4,12 +4,17 @@ package session
 // of RuntimeInfo.CapabilityVersion. Version 1 makes every flag opt-in.
 const (
 	WorkspaceVersion     = 1
-	FileReferences       = "fileReferences" // explicit false disables @ insertion
-	WorktreeResume       = "worktreeResume"
 	WorkspaceSearchPath  = "/api/workspace/search"
 	WorkspaceContentPath = "/api/workspace/content"
 	WorkspaceGitPath     = "/api/workspace/git/"
 	GitLogPath           = "/api/git/log"
+)
+
+//capri:since 0
+const (
+	FileReferences   = "fileReferences" // explicit false disables @ insertion
+	LegacyFileSearch = "fileSearch"
+	LegacyGitDiff    = "gitDiff"
 )
 
 type WorkspaceCapabilities struct {

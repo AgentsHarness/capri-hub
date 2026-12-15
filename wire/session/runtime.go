@@ -2,26 +2,46 @@ package session
 
 // Capability keys are additive. An absent key means the client must not
 // assume support. The wire map stays open for agent-specific extensions.
+// Mark each capability group with the first authoritative catalog version
+// for ./gen. Version zero denotes legacy or opt-out flags.
+//
+//capri:since 1
+const Compact = "compact"
+
+//capri:since 2
 const (
-	Images               = "images"
-	ModelCatalogCap      = "modelCatalog"
-	ModelPreference      = "modelPreference"
-	ModelSwitch          = "modelSwitch"
-	ReasoningEffort      = "reasoningEffort"
-	ModelPreview         = "modelPreview"
-	Steer                = "steer"
-	FollowUp             = "followUp"
+	ModelCatalogCap = "modelCatalog"
+	ModelPreference = "modelPreference"
+	ModelSwitch     = "modelSwitch"
+	ReasoningEffort = "reasoningEffort"
+	ModelPreview    = "modelPreview"
+)
+
+//capri:since 3
+const (
+	Commands       = "commands"
+	GrokExtensions = "grokExtensions"
+)
+
+//capri:since 4
+const (
+	SessionInfo     = "sessionInfo"
+	SessionStats    = "sessionStats"
+	SessionUsage    = "sessionUsage"
+	Billing         = "billing"
+	ContextUsageCap = "contextUsage"
+)
+
+//capri:since 7
+const (
 	InteractiveQuestions = "interactiveQuestions"
-	Permissions          = "permissions"
 	ClientResponseCap    = "clientResponse"
-	SessionInfo          = "sessionInfo"
-	SessionStats         = "sessionStats"
-	SessionUsage         = "sessionUsage"
-	Billing              = "billing"
-	ContextUsageCap      = "contextUsage"
-	Compact              = "compact"
-	Commands             = "commands"
-	GrokExtensions       = "grokExtensions"
+)
+
+//capri:since 9
+const (
+	Images      = "images"
+	Permissions = "permissions"
 )
 
 // Version 1 makes Compact authoritative on every runtime in the catalog.
@@ -37,7 +57,15 @@ const (
 // Version 8 independently negotiates activity sources and controls.
 // Version 9 negotiates named provider reads and mutations, native goal
 // controls, shell, literal slash quoting and image handshake requirements.
-const CapabilityVersion = 9
+// Version 10 accepts all interaction replies at RespondPath and exposes
+// provider-owned actions under /api/extensions/{provider}/.
+const CapabilityVersion = 10
+
+// Keep these cutovers stable as subsequent catalogs add capabilities.
+const (
+	UnifiedResponseVersion = 10
+	ProviderPathsVersion   = 10
+)
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.

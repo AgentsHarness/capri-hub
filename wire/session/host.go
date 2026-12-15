@@ -131,7 +131,7 @@ type FSCaps struct {
 
 type PendingReq struct {
 	InteractionKind string `json:"interactionKind,omitempty"`
-	// PermissionMeta selects the dedicated permission-response contract.
+	// PermissionMeta selects the rich scope card and its pre-v10 response path.
 	PermissionMeta bool `json:"permissionMeta,omitempty"`
 	// Unix milliseconds. Zero on a typed request means no Host deadline.
 	DeadlineAt int64          `json:"deadlineAt,omitempty"`

@@ -82,12 +82,15 @@ type CancelRequest struct {
 	RewindIfPristine *bool  `json:"rewindIfPristine,omitempty"`
 }
 
+// ClientResponse echoes the identity and kind from PendingReq. Before v10
+// clients omitted interactionKind and could send just the opaque request ID.
 type ClientResponse struct {
-	SessionID  string         `json:"sessionId,omitempty"`
-	ReceivedAt int64          `json:"receivedAt,omitempty"`
-	RequestID  string         `json:"requestId"`
-	Result     map[string]any `json:"result"`
-	Error      string         `json:"error"`
+	SessionID       string         `json:"sessionId,omitempty"`
+	ReceivedAt      int64          `json:"receivedAt,omitempty"`
+	RequestID       string         `json:"requestId"`
+	InteractionKind string         `json:"interactionKind,omitempty"`
+	Result          map[string]any `json:"result,omitempty"`
+	Error           string         `json:"error,omitempty"`
 }
 
 type SetModelRequest struct {

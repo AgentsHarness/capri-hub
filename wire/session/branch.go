@@ -4,7 +4,11 @@ const (
 	BranchPath         = "/api/session/branch"
 	RewindPath         = "/api/session/rewind"
 	WorktreeResumePath = "/api/git/worktree/resume-session"
+)
 
+//capri:since 5
+const (
+	WorktreeResume     = "worktreeResume"
 	Clone              = "clone"
 	Fork               = "fork" // includes list of selectable prompts
 	BranchTree         = "branchTree"
@@ -13,7 +17,9 @@ const (
 	RewindConversation = "rewindConversation"
 	RewindFiles        = "rewindFiles"
 	RewindAll          = "rewindAll"
+)
 
+const (
 	ConversationOnly     = "conversation_only"
 	FilesOnly            = "files_only"
 	ConversationAndFiles = "all"
