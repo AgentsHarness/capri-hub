@@ -28,6 +28,7 @@ const (
 
 //capri:capability
 const (
+	SessionArchive  = "sessionArchive"
 	SessionInfo     = "sessionInfo"
 	SessionStats    = "sessionStats"
 	SessionUsage    = "sessionUsage"
