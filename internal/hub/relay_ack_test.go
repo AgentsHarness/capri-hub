@@ -406,7 +406,8 @@ func TestDispatchPreflightFailureWritesNoRequest(t *testing.T) {
 	}
 }
 
-// A successful preflight dispatches the request normally.
+// An explicit idempotency key always requires preflight on a quiet link,
+// even on a read path. A successful preflight dispatches normally.
 func TestDispatchPreflightSuccessDispatches(t *testing.T) {
 	prevWindow, prevTimeout := relayHealthWindow, relayProbeTimeout
 	relayHealthWindow, relayProbeTimeout = 0, time.Second
@@ -418,7 +419,7 @@ func TestDispatchPreflightSuccessDispatches(t *testing.T) {
 
 	done := make(chan RelayResponse, 1)
 	go func() {
-		r, _ := h.Dispatch(context.Background(), "h1", "GET", "/api/status", nil)
+		r, _ := h.DispatchOpts(context.Background(), "h1", "GET", "/api/status", nil, DispatchOptions{IdemKey: "test", IdemScope: "root"})
 		done <- r
 	}()
 	probe := fh.recvType(wire.TypeHeartbeat, 2*time.Second)
@@ -443,6 +444,93 @@ func TestDispatchPreflightSuccessDispatches(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("dispatch did not resolve after a successful probe")
+	}
+}
+
+func TestSwitchReadOnQuietLink(t *testing.T) {
+	shortProbe(t, wire.ProbeAfter, 320*time.Millisecond)
+	prevWindow, prevTimeout := relayHealthWindow, relayProbeTimeout
+	relayHealthWindow, relayProbeTimeout = 0, 80*time.Millisecond
+	t.Cleanup(func() { relayHealthWindow, relayProbeTimeout = prevWindow, prevTimeout })
+
+	h := NewWithDir("")
+	testPair(t, h, "h1", "H1")
+	fh := dialFakeHost(t, h, "h1", 1)
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/api/status"}, {"GET", "/api/runtimes"}, {"POST", "/api/sessions"},
+		{"POST", "/api/session-summaries/workspace-list"}, {"POST", "/api/session-summaries/workspace-list-recent"},
+	} {
+		done := make(chan error, 1)
+		go func() {
+			_, err := h.Dispatch(t.Context(), "h1", tc.method, tc.path, nil)
+			done <- err
+		}()
+		// No probe reply is sent. The first flight must carry the request.
+		req := fh.recvType(wire.TypeRequest, time.Second)
+		if req.Path != tc.path || req.Method != tc.method {
+			t.Fatalf("unexpected request %s %s", req.Method, req.Path)
+		}
+		if tc.path == "/api/status" {
+			// The link is slow but alive. The fast preflight deadline may
+			// pass before a delivered read gets its first ack or reply.
+			select {
+			case err := <-done:
+				t.Fatalf("slow link lost the pending read: %v", err)
+			case <-time.After(2 * relayProbeTimeout):
+			}
+		}
+		ack, err := wire.NewHeartbeat(req.Seq, wire.HeartbeatStatus{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fh.send(ack)
+		if tc.path == "/api/sessions" {
+			select {
+			case err := <-done:
+				t.Fatalf("slow acknowledged read ended early: %v", err)
+			case <-time.After(2 * probeTimeout):
+			}
+		}
+		fh.send(respondFrame(req.ReqID, 1, 200, []byte(`{}`), false))
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("read did not resolve")
+		}
+	}
+}
+
+func TestSwitchReadHalfOpenAbortsOnlyUnacknowledgedRequest(t *testing.T) {
+	shortProbe(t, wire.ProbeAfter, 150*time.Millisecond)
+	prevWindow := relayHealthWindow
+	relayHealthWindow = 0
+	t.Cleanup(func() { relayHealthWindow = prevWindow })
+	h := NewWithDir("")
+	testPair(t, h, "h1", "H1")
+	fh := dialFakeHost(t, h, "h1", 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.Dispatch(t.Context(), "h1", "GET", "/api/status", nil)
+		done <- err
+	}()
+	req := fh.recvType(wire.TypeRequest, time.Second)
+	select {
+	case err := <-done:
+		var re *RelayError
+		if !errors.As(err, &re) || re.Status != 503 || re.Code != "unknown" {
+			t.Fatalf("missing delivery ack: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("silent host pinned the read")
+	}
+	if ack, ok := findRelayAck(h.relayAcks("h1"), req.ReqID); !ok || !ack.Abort || !h.ListHosts()[0].Online {
+		t.Fatalf("expected aborted read and live session: %+v", ack)
+	}
+	if h.Respond("h1", req.ReqID, RelayResponse{Status: 200}) {
+		t.Fatal("late reply resolved an abandoned read")
 	}
 }
 

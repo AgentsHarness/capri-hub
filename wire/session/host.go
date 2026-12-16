@@ -141,6 +141,7 @@ type SessionState struct {
 	LastActiveAt    int64         `json:"lastActiveAt,omitempty"`
 	CreatedAt       int64         `json:"createdAt,omitempty"`
 	Context         *ContextUsage `json:"context,omitempty"`
+	CurrentModelID  string        `json:"currentModelId,omitempty"`
 	ReasoningEffort string        `json:"reasoningEffort,omitempty"`
 }
 

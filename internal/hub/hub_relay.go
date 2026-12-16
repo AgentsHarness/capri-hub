@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/AgentsHarness/capri-hub/wire"
 	"log"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
 // ── request relay ─────────────────────────────────────────────────────
@@ -28,6 +31,18 @@ func (h *Hub) Dispatch(ctx context.Context, hostID, method, path string, body js
 	return h.DispatchOpts(ctx, hostID, method, path, body, DispatchOptions{})
 }
 
+// Only the repeatable reads used when switching hosts may double as the
+// liveness check. Loading a session, for example, can start an agent.
+func switchRead(method, path string) bool {
+	switch method {
+	case http.MethodGet:
+		return path == capri.StatusPath || path == capri.RuntimesPath
+	case http.MethodPost:
+		return path == capri.ListPath || path == capri.RecentPath || path == capri.WorkspacesPath
+	}
+	return false
+}
+
 // DispatchOpts relays a browser request to a host and waits for its answer.
 //
 // ctx is the BROWSER's request context. When it is cancelled (tab closed,
@@ -43,8 +58,8 @@ func (h *Hub) Dispatch(ctx context.Context, hostID, method, path string, body js
 // Delivery is the session's problem: the frame is logged and retransmitted
 // until the host's cumulative ack covers it. The request stays pending until
 // the host answers, the epoch changes, the detach grace expires, or
-// RelayTimeout fires. There is no separate ack deadline that could answer 503
-// while the host is still running the request.
+// RelayTimeout fires. Writes never use an ack deadline. On a quiet link,
+// switch reads use the reliable delivery ack in place of a separate probe.
 func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, body json.RawMessage, opts DispatchOptions) (resp RelayResponse, err error) {
 	start := time.Now()
 	reqID := fmt.Sprintf("%d", h.nextReq.Add(1))
@@ -109,7 +124,9 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	// browser waiting for RelayTimeout. A session that just received a frame
 	// is trusted; a silent one must answer a probe before a prompt (which is
 	// not cancellable once it starts) is sent.
-	if !sess.healthy(relayHealthWindow) {
+	quiet := !sess.healthy(relayHealthWindow)
+	checkReadAck := quiet && opts.IdemKey == "" && switchRead(method, path)
+	if quiet && !checkReadAck {
 		if err := sess.probe(ctx, relayProbeTimeout); err != nil {
 			if ctx.Err() != nil {
 				return RelayResponse{}, &RelayError{Status: 499, Message: "客户端已取消"}
@@ -158,6 +175,14 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 
 	timer := time.NewTimer(RelayTimeout)
 	defer timer.Stop()
+	var ackDeadline <-chan time.Time
+	if checkReadAck {
+		// The read is already in flight. Give its ack the full link
+		// liveness window, plus the host's delayed-ack interval.
+		ackTimer := time.NewTimer(probeTimeout + wire.AckDelay)
+		defer ackTimer.Stop()
+		ackDeadline = ackTimer.C
+	}
 	// A response that already arrived must win over a concurrently firing
 	// timeout: select would otherwise pick the timer branch at random and drop
 	// an answer that is already here.
@@ -172,6 +197,18 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 			return resp, nil
 		case <-pr.done:
 			return RelayResponse{}, &RelayError{Status: 503, Code: "unknown", Message: fmt.Sprintf("host %s 已断开", hostID)}
+		case <-ackDeadline:
+			ackDeadline = nil
+			// An ack or a response chunk proves delivery even when the
+			// handler needs longer. Check and retire under the same lock
+			// as handleFrame and resolvePendingLocked so a ready reply wins.
+			h.mu.Lock()
+			if h.pending[hostID][reqID] == pr && pr.nextChunk == 0 && len(pr.parked) == 0 && sess.proto.downAcked() < seq {
+				h.dropPendingLocked(hostID, reqID)
+				h.mu.Unlock()
+				return RelayResponse{}, &RelayError{Status: 503, Code: "unknown", Message: "host 正在重连"}
+			}
+			h.mu.Unlock()
 		case <-ctx.Done():
 			// Browser gone: stop waiting and release the pending slot. The host
 			// keeps executing; its late respond simply finds no pending entry.
@@ -191,12 +228,16 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 
 func (h *Hub) dropPending(hostID, reqID string) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dropPendingLocked(hostID, reqID)
+}
+
+func (h *Hub) dropPendingLocked(hostID, reqID string) {
 	pr := h.takePendingLocked(hostID, reqID)
 	if pr != nil {
 		h.addAbortTombstoneLocked(hostID, reqID)
 		pr.parked = nil
 	}
-	h.mu.Unlock()
 }
 
 // takePendingLocked removes one pending request and reports it, or nil when

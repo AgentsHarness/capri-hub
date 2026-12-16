@@ -143,10 +143,9 @@ func (g *relayProbe) wait(ctx context.Context, stop <-chan struct{}, timeout tim
 
 // dispatch appends one relay request to the down log and wakes the writer.
 //
-// The entry stays in the log until the host's cumulative ack covers it. There
-// is deliberately no per-request delivery deadline: a frame the host may have
-// executed must not be failed by the hub's own clock (see pendingGrace in
-// hub.go for how a detach is bounded).
+// The entry stays in the log until the host's cumulative ack covers it.
+// DispatchOpts bounds silence for repeatable reads only. A write that may
+// have started stays pending across a short detach (see pendingGrace).
 func (s *session) dispatch(reqID, method, path string, body []byte, opts DispatchOptions) (uint64, error) {
 	if s.finished.Load() || s.stopped() {
 		return 0, errSessionClosed
