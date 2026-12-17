@@ -143,6 +143,7 @@ type SessionState struct {
 	Context         *ContextUsage `json:"context,omitempty"`
 	CurrentModelID  string        `json:"currentModelId,omitempty"`
 	ReasoningEffort string        `json:"reasoningEffort,omitempty"`
+	RuntimeMode     *ModePatch    `json:"runtimeMode,omitempty"`
 }
 
 // SessionSnapshot carries a derived phase alongside the underlying flags.

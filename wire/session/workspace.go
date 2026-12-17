@@ -6,6 +6,7 @@ const (
 	WorkspaceVersion     = 1
 	WorkspaceSearchPath  = "/api/workspace/search"
 	WorkspaceContentPath = "/api/workspace/content"
+	WorkspaceFilePath    = "/api/workspace/file"
 	WorkspaceGitPath     = "/api/workspace/git/"
 	GitLogPath           = "/api/git/log"
 )
@@ -19,6 +20,7 @@ type WorkspaceCapabilities struct {
 	Mkdir         bool `json:"mkdir"`
 	PathSearch    bool `json:"pathSearch"`
 	ContentSearch bool `json:"contentSearch"`
+	FilePreview   bool `json:"filePreview,omitempty"`
 	GitRead       bool `json:"gitRead"`
 	GitWrite      bool `json:"gitWrite"`
 	GitSync       bool `json:"gitSync"`

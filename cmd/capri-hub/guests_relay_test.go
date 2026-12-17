@@ -576,7 +576,7 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 
 func TestGuestWorkspaceDenied(t *testing.T) {
 	f := newGuestFixture(t)
-	for _, path := range []string{"local/dirs", "local/mkdir", "workspace/search", "workspace/content", "workspace/git/status", "workspace/git/stage", "workspace/git/worktree/create", "git/fetch", "git/log", "git/worktree/resume-session"} {
+	for _, path := range []string{"local/dirs", "local/mkdir", "workspace/search", "workspace/content", "workspace/file", "workspace/git/status", "workspace/git/stage", "workspace/git/worktree/create", "git/fetch", "git/log", "git/worktree/resume-session"} {
 		res, _ := f.do(t, f.guest.Token, http.MethodPost, "/api/"+path+"?host=h1", map[string]any{"cwd": "/w1", "sessionId": "s1"})
 		if res.StatusCode != http.StatusForbidden {
 			t.Errorf("%s: %d", path, res.StatusCode)
