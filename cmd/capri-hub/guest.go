@@ -180,6 +180,15 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 		}
 		query, queryErr := url.ParseQuery(r.URL.RawQuery)
 		path := r.URL.Path
+		if !ident.isGuest() && r.Method == http.MethodGet && path == capri.MagpieUsagePath {
+			w.Header().Set("Cache-Control", "no-store")
+			period, ok := capri.ParseMagpiePeriod(query["period"])
+			if queryErr != nil || !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "用量周期无效"})
+				return
+			}
+			path += "?period=" + period
+		}
 		if !ident.isGuest() && r.Method == http.MethodGet && strings.HasPrefix(path, capri.ExtensionPrefix) {
 			// Only forward the extension target. Hub routing, credentials and
 			// guest session selection stay here. Keep repeated values so the

@@ -115,10 +115,12 @@ type ActivityProcess struct {
 
 type ActivitySubagent struct {
 	SubagentID          string   `json:"subagentId"`
+	CanMessage          *bool    `json:"canMessage,omitempty"`
 	ParentSessionID     string   `json:"parentSessionId"`
 	ChildSessionID      string   `json:"childSessionId,omitempty"`
 	SubagentType        string   `json:"subagentType,omitempty"`
 	Description         string   `json:"description,omitempty"`
+	TaskPreview         string   `json:"taskPreview,omitempty"`
 	StartedAtEpochMs    int64    `json:"startedAtEpochMs,omitempty"`
 	DurationMs          *int64   `json:"durationMs,omitempty"`
 	TurnCount           *int     `json:"turnCount,omitempty"`

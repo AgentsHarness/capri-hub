@@ -17,6 +17,7 @@ import (
 
 	"github.com/AgentsHarness/capri-hub/internal/hub"
 	"github.com/AgentsHarness/capri-hub/wire"
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 	"github.com/coder/websocket"
 )
 
@@ -69,9 +70,31 @@ func TestRelayExtensionTarget(t *testing.T) {
 	}
 }
 
+func TestMagpieRelayPeriod(t *testing.T) {
+	f := newGuestFixture(t)
+	for _, period := range []string{"today", "7d", "30d"} {
+		path := capri.MagpieUsagePath + "?period=" + period
+		res, out := f.do(t, f.admin, http.MethodGet, path+"&host=h2&token=private&sessionId=s1&url=bad", nil)
+		if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "no-store" || out["echo"].(map[string]any)["path"] != path {
+			t.Fatalf("period %q: %d %v", period, res.StatusCode, out)
+		}
+	}
+	for _, query := range []string{"period=bad", "period=7d&period=30d", "period=%zz"} {
+		res, _ := f.do(t, f.admin, http.MethodGet, capri.MagpieUsagePath+"?host=h2&"+query, nil)
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("malformed period %q: %d", query, res.StatusCode)
+		}
+	}
+	f.host2.mu.Lock()
+	defer f.host2.mu.Unlock()
+	if len(f.host2.seen) != 3 {
+		t.Errorf("selected host received %d requests, want 3", len(f.host2.seen))
+	}
+}
+
 func TestGuestCannotRelayProviderOrGoal(t *testing.T) {
 	f := newGuestFixture(t)
-	for _, path := range []string{"/api/extensions", "/api/extensions/grok/agents", "/api/session-plan", "/api/host/goal/status", "/api/host/goal/set"} {
+	for _, path := range []string{"/api/extensions", "/api/extensions/grok/agents", "/api/session-plan", "/api/host/goal/status", "/api/host/goal/set", capri.MagpieUsagePath} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			res, _ := f.do(t, f.guest.Token, method, path+"?host=h1&sessionId=s1", map[string]string{"sessionId": "s1"})
 			if res.StatusCode != http.StatusForbidden {

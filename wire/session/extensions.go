@@ -74,10 +74,18 @@ func NativeExtensionDependency(key string) string {
 		return Permissions
 	case GrokBilling:
 		return Billing
-	case CodexMcpCall:
+	case CodexMcpCall, CodexMcpAuth, CodexMcpStream:
 		return CodexMcp
+	case DSHMcpCall, DSHMcpAuth:
+		return DSHMcp
+	case PiMcpCall, PiMcpAuth:
+		return PiMcp
 	case GrokMcpCall, GrokMcpAuth:
 		return GrokMcp
+	case GrokPluginsInspect:
+		return GrokPlugins
+	case GrokSubagent:
+		return SubagentList
 	}
 	return ""
 }

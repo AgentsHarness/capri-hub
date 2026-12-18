@@ -22,6 +22,11 @@ func TestFrontendContract(t *testing.T) {
 	if err := writeOrCheck(payloadPath(path), generated.payloads, true); err != nil {
 		t.Error(err)
 	}
+	for name, data := range generated.modules {
+		if err := writeOrCheck(modulePath(path, name), data, true); err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 func TestContractDiscovery(t *testing.T) {

@@ -30,11 +30,16 @@ const header = `// Generated from acp-hub/wire/session. Do not edit.
 type generated struct {
 	metadata []byte
 	payloads []byte
+	modules  map[string][]byte
 }
 
 func payloadPath(path string) string {
+	return modulePath(path, "payloads")
+}
+
+func modulePath(path, name string) string {
 	base := strings.TrimSuffix(strings.TrimSuffix(path, ".ts"), ".generated")
-	return base + ".payloads.generated.ts"
+	return base + "." + name + ".generated.ts"
 }
 
 func main() {
@@ -47,6 +52,13 @@ func main() {
 	}
 	if err == nil {
 		err = writeOrCheck(payloadPath(*out), files.payloads, *check)
+	}
+	if err == nil {
+		for name, data := range files.modules {
+			if err = writeOrCheck(modulePath(*out, name), data, *check); err != nil {
+				break
+			}
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "gen:", err)
@@ -69,7 +81,11 @@ func writeOrCheck(path string, data []byte, check bool) error {
 }
 
 func generate(dir string) (*generated, error) {
-	payloads := payloadSchema{types: map[string]*ast.TypeSpec{}, enums: map[string][]string{}}
+	newSchema := func() payloadSchema {
+		return payloadSchema{types: map[string]*ast.TypeSpec{}, enums: map[string][]string{}}
+	}
+	payloads := newSchema()
+	modules := map[string]payloadSchema{}
 	paths := map[string]string{}
 	capabilities := map[string]struct{}{}
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -84,6 +100,20 @@ func generate(dir string) (*generated, error) {
 		if err != nil {
 			return nil, err
 		}
+		// An independent service can opt into a separate payload module.
+		// Its routes still share the same duplicate and grant checks.
+		schema := payloads
+		if f.Doc != nil {
+			for _, comment := range f.Doc.List {
+				if name, ok := strings.CutPrefix(comment.Text, "//capri:module "); ok {
+					if !token.IsIdentifier(name) || name == "payloads" || modules[name].types != nil {
+						return nil, fmt.Errorf("%s: invalid or duplicate module %q", file, name)
+					}
+					schema = newSchema()
+					modules[name] = schema
+				}
+			}
+		}
 		for _, decl := range f.Decls {
 			// Generated fields must describe the JSON actually sent on the wire.
 			if method, ok := decl.(*ast.FuncDecl); ok && method.Recv != nil && method.Name.Name == "MarshalJSON" {
@@ -97,7 +127,7 @@ func generate(dir string) (*generated, error) {
 				for _, spec := range group.Specs {
 					typ := spec.(*ast.TypeSpec)
 					if typ.Name.IsExported() {
-						payloads.types[typ.Name.Name] = typ
+						schema.types[typ.Name.Name] = typ
 					}
 				}
 				continue
@@ -105,7 +135,7 @@ func generate(dir string) (*generated, error) {
 			if group.Tok != token.CONST {
 				continue
 			}
-			if err := collect(group, paths, capabilities, payloads.enums); err != nil {
+			if err := collect(group, paths, capabilities, schema.enums); err != nil {
 				return nil, fmt.Errorf("%s: %w", file, err)
 			}
 		}
@@ -143,7 +173,15 @@ func generate(dir string) (*generated, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &generated{metadata: bytes.TrimSuffix(b.Bytes(), []byte("\n")), payloads: types}, nil
+	filesOut := &generated{metadata: bytes.TrimSuffix(b.Bytes(), []byte("\n")), payloads: types, modules: map[string][]byte{}}
+	for name, schema := range modules {
+		data, err := schema.render()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		filesOut.modules[name] = data
+	}
+	return filesOut, nil
 }
 
 // Capability keys and enums have separate namespaces. Only paths and

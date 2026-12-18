@@ -5,7 +5,10 @@ package session
 // Mark exported capability groups for the TypeScript generator.
 //
 //capri:capability
-const Compact = "compact"
+const (
+	Compact       = "compact"
+	CompactNoArgs = "compactNoArgs"
+)
 
 //capri:capability
 const (
