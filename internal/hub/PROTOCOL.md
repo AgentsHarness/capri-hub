@@ -7,9 +7,7 @@ sender/receiver, close reasons). That document is the single source of truth;
 this file only records what the hub's transports do with a frame and in what
 order.
 
-Reliability model and fault matrix: see `wire/PROTOCOL-V2.md`. The protocol
-lecture page `docs/session-v2-protocol-lecture.html` describes the historical
-v2 design, not the current wire.
+Reliability model and fault matrix: see [the wire v3 specification](../../wire/PROTOCOL-V2.md).
 
 ## 1. Frame envelope
 

@@ -1,171 +1,145 @@
 <p align="center">
-  <img src="docs/brand/banner.png" alt="Capri" />
+  <img src="docs/brand/capri.png" width="72" alt="Capri">
 </p>
-
 <h1 align="center">Capri Hub</h1>
-
 <p align="center">
-  <strong>汇集你的所有 Capri Host</strong><br />
-  <em>Capricorn · AgentsHarness 的第一颗星座</em>
+  <strong>把家里的电脑、办公室的工作站和服务器接入同一个浏览器。</strong>
+</p>
+<p align="center">
+  <a href="https://agents.benins.cn/harness/">官网</a> ·
+  <a href="#部署中继">部署</a> ·
+  <a href="docs/DOCKER.md">Docker 指南</a> ·
+  <a href="https://github.com/AgentsHarness/capri-hub/releases/latest">下载</a> ·
+  <a href="#常见问题">常见问题</a>
 </p>
 
+**Capri 是轻量级的多 Agent 远程协作平台。** Hub 负责设备配对、访问控制和消息转发。**Pi、Grok Build、Codex 和 DeepSeek Harness** 运行在各自的 Host 上，Hub 不执行命令，也不需要安装这些 Agent。
+
+> **要使用中继，必须在自己的服务器上部署 Hub，并单独部署 [Capri FE](https://github.com/AgentsHarness/capri-fe#独立部署)。** 如果只在本机使用，直接[下载 Capri Host](https://github.com/AgentsHarness/capri-host/releases/latest) 即可，它已内置网页。
+
 <p align="center">
-  <a href="https://github.com/AgentsHarness/capri-hub/releases"><img src="https://img.shields.io/github/v/release/AgentsHarness/capri-hub?style=flat-square&color=002255" alt="release" /></a>
-  <a href="https://github.com/AgentsHarness"><img src="https://img.shields.io/badge/AgentsHarness-vision-002255?style=flat-square" alt="AgentsHarness" /></a>
-  <img src="https://img.shields.io/badge/for-Grok%20Build-0c0c0e?style=flat-square" alt="Grok Build" />
-  <img src="https://img.shields.io/badge/license-MIT-0c0c0e?style=flat-square" alt="MIT" />
+  <img src="docs/screenshot.png" width="76%" alt="Codex 浅色主题：设备菜单中三台 Host 分别在工作、等待处理和空闲">
+  <img src="docs/grok-approval.png" width="22%" alt="Grok 深色主题：通过手机处理远程 Host 发来的命令审批">
+  <br>
+  <sub>左：Codex 主题 · 选择设备　｜　右：Grok 主题 · 远程审批。截图来自连接 Hub 的 FE，使用示例数据。</sub>
 </p>
 
----
+## 三端如何连接
 
-[AgentsHarness](https://github.com/AgentsHarness) 让你随时随地远程使用 Agents。
-
-**Capri**（Capricorn）是 [Grok Build](https://x.ai/cli) 的具体适配项目，我们基于 ACP 协议，搭配 capri-fe、capri-host 实现远程 Agent 控制。
-
-Hub **不执行**任何命令，只做配对、发现和转发。
-
-```
-浏览器  ──▶  capri-hub :8787  ──▶  家里的 host
-                           ──▶  办公室的 host
-                           ──▶  服务器上的 host
+```text
+Capri FE ── HTTPS / WSS ──► Capri Hub ◄── QUIC / WSS ── Capri Host × N
 ```
 
-只在一台机器上用？不必起 Hub，直接跑 [capri-host](https://github.com/AgentsHarness/capri-host) 即可。
+箭头表示连接由谁发起。每台 [Host](https://github.com/AgentsHarness/capri-host) 主动连出，路由器无需给工作电脑做端口映射。连接建立后，浏览器可以双向收发任务、输出和审批请求。
 
-## 截图
+- **多设备切换**：在一个列表里查看哪些主机在线、忙碌或等待审批。浏览器与所选 Host 在同一台电脑时，FE 优先尝试本机直连，失败再走中继。
+- **减少传输**：中继模式默认启用[精简回放](https://agents.benins.cn/harness/#lightweight)，先取对话与工具摘要，按需补齐正文。浏览器支持压缩时，Hub 还会压缩较大的实时事件帧。
+- **断线恢复**：Hub 为每台 Host 保留有上限的近期事件缓冲。重新连接后按序号补拉缺口，超出缓冲范围则从 Host 恢复历史。
+- **独立账号和只读分享**：每个用户只访问自己配对的设备。管理员可为指定会话签发有期限的访客链接，随时撤销。
 
-![Capri Hub 界面](docs/screenshot.png)
+## 部署中继
 
-## 部署
+下面以一台 Linux 服务器、Docker Compose 和同机的 HTTPS 反向代理为例。准备一个指向服务器的域名，以及至少一台已经装好 [Capri Host](https://github.com/AgentsHarness/capri-host#快速开始) 的电脑。
 
-### Docker（推荐）
+### 1. 启动 Hub
 
 ```bash
-cp .env.example .env       # 填 FE_TOKEN：openssl rand -hex 24
-mkdir -p data && sudo chown -R 10001:10001 data
+git clone https://github.com/AgentsHarness/capri-hub.git
+cd capri-hub
+cp .env.example .env
+chmod 600 .env
+openssl rand -hex 32
+```
+
+把生成的随机值填入 `.env` 的 `FE_TOKEN`，作为管理员的登录令牌。保持 `REQUIRE_FE_TOKEN=1`。不要把 `.env` 提交到仓库。只需要 WebSocket 时，可先将 `QUIC_ALLOW_SELF_SIGNED` 设为 `0`，不配置 QUIC 证书。
+
+```bash
+mkdir -p data
+sudo chown 10001:10001 data
 docker compose up -d
-docker compose exec capri-hub capri-hub paircode    # ← 配对码在这里
+docker compose ps
+curl -fsS http://127.0.0.1:8787/health
 ```
 
-多架构镜像（amd64 / arm64）在 `ghcr.io/agentsharness/capri-hub`。要自己构建，
-国内机器得指定代理，否则 `go mod download` 会在 `proxy.golang.org` 上超时：
+[Compose 文件](docker-compose.yml) 默认拉取 `ghcr.io/agentsharness/capri-hub:latest`，支持 amd64 和 arm64。容器以 `10001:10001` 运行，将状态写入挂载的 `./data`。HTTP 仅映射到宿主机回环地址。
+
+### 2. 部署网页和反向代理
+
+**Hub 不提供 HTML 页面。** 按 [FE 构建指南](https://github.com/AgentsHarness/capri-fe#独立部署) 生成 `dist/`，将其中的文件放到服务器的 `/srv/capri-fe/`。以下 Caddy 配置将网页和 Hub 接口放在同一个 HTTPS 域名下，请替换示例域名：
+
+```caddyfile
+capri.example.com {
+    @hub path /api/* /ws/*
+    handle @hub {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle {
+        root * /srv/capri-fe
+        try_files {path} /index.html
+        file_server
+    }
+}
+```
+
+使用 Nginx 时同样要保留 `/api/` 和 `/ws/` 前缀，为 `/ws/fe` 和 `/ws/host` 开启 WebSocket 升级。代理也在容器中时，使用共享网络和服务名 `capri-hub:8787`，不要指向代理容器自身的回环地址。
+
+### 3. 配对第一台 Host
+
+1. 在浏览器打开部署好的 FE，例如 `https://capri.example.com`，使用自己的 Hub 令牌登录。
+2. 左上角点「添加 Host」，获取当前账号的 **6 位配对码**，有效期 15 分钟。
+3. 在目标电脑的 Host 设置中填入 Hub 地址和配对码，保存并连接。为同一账号下的每台设备使用不同的 `HOST_ID`。
+4. 回到浏览器，在设备列表里选中这台电脑。新建对话并选择工作目录，确认可以看到该设备上已配置的 Agent。
+
+管理员也可以在服务器上运行 `docker compose exec capri-hub capri-hub paircode` 查看当前配对码，加 `-rotate` 立即换码。普通用户请从自己的网页获取配对码，以免设备归到管理员名下。
+
+### 4. 按需启用 QUIC
+
+| 连接 | 默认端口 | 用途 |
+| --- | --- | --- |
+| 浏览器 / Host → 反向代理 | TCP 443 | HTTPS 和 WebSocket；只使用这条通道也能工作 |
+| 反向代理 → Hub | TCP 8787 | HTTP API、配对和 WebSocket，不建议直接公开 |
+| Host → Hub | UDP 8788 | 可选的 QUIC 直连通道，不经过 HTTP 反向代理 |
+
+Host 优先尝试 QUIC，不可用时自动回退 WebSocket。启用 QUIC 需让 Host 能直接访问 UDP 端口，并为 Hub 配置 `QUIC_CERT`、`QUIC_KEY`。使用自签证书时，在 Host 上配置可信的 `HUB_QUIC_PIN`。如果域名经过不转发 UDP 的代理，可在 Host 指定 `HUB_QUIC_HOST`，或设 `HUB_QUIC_DISABLE=1` 固定使用 WebSocket。
+
+## 账号、分享与数据
+
+| 身份 | 权限范围 |
+| --- | --- |
+| 管理员 | 以 Hub 的 `FE_TOKEN` 登录，可创建用户、重置用户令牌、管理访客及查看连接状态。管理权限不等于能操作其他账号的设备。 |
+| 普通用户 | 使用独立令牌登录，只能操作自己配对的 Host 和自己的偏好。用户令牌仅在创建或重置时显示明文。 |
+| 访客 | 通过分享链接只读访问获授权的会话，不能发送消息、批准命令或管理设备。 |
+
+Hub 的 `FE_TOKEN`、各台 Host 的 `FE_TOKEN` 和配对码用途不同，无需使用同一值。中继会经过你的服务器，请选用受信任的环境并启用 HTTPS。公开分享前检查会话中的命令输出和文件内容。
+
+**备份**：容器部署请保护 `.env` 并备份整个 `./data/`，包括配对信息、用户、偏好和访客授权。裸二进制默认使用 `~/.capri-hub`，可用 `HUB_DATA_DIR` 修改。Hub 的事件缓冲不是项目或会话备份。
+
+## 常见问题
+
+| 现象 | 先检查 |
+| --- | --- |
+| 访问 `:8787/` 是 404 | 正常。使用 `/health` 检查 Hub，网页由 FE 提供。 |
+| 能打开网页，但没有实时输出 | 检查 `/ws/fe`、`/ws/host` 是否被静态站点接管，反向代理是否支持 WebSocket。 |
+| 配对后看不见设备 | 确认配对码所属用户、Hub 地址及 `HOST_ID`。查看 `docker compose logs --tail=100 capri-hub`。 |
+| 重建容器后需要重新配对 | 检查 `./data:/data` 是否仍挂载，以及容器用户能否读写其中的文件。 |
+| 更新后出现协议不兼容 | 一起更新 Host、Hub 和独立部署的 FE，再刷新网页。 |
+
+临时设置 `CAPRI_LOG_LEVEL=debug` 可查看逐条事件的诊断信息，默认级别是 `info`。端口、证书、`CORS_ORIGINS` 和状态迁移见 [Docker 部署指南](docs/DOCKER.md) 与 [环境变量示例](.env.example)。
+
+## 从源码构建
+
+使用 Go 1.26.2 或更高版本。在仓库根目录执行：
 
 ```bash
-docker build --build-arg GOPROXY=https://goproxy.cn,direct -t capri-hub:local .
+go build -o capri-hub ./cmd/capri-hub
+go test ./...
+(cd wire && go test ./...)
 ```
 
-反向代理配置、UDP 8788 放行、迁移已有配对、排查清单见
-**[docs/DOCKER.md](docs/DOCKER.md)**。
+直接启动二进制前，请通过服务管理器设置 `FE_TOKEN` 和 `REQUIRE_FE_TOKEN=1`，并限制 HTTP 端口的访问范围。本地打包使用 [release-local.sh](scripts/release-local.sh) 的 `--build-only` 模式。
 
-### 裸二进制
+`wire/` 是独立的 Go 模块，由 Host 和 Hub 共用。[协议概览](wire/README.md) · [传输规范](wire/PROTOCOL-V2.md)
 
-需要 Go 1.26+，或从 [Releases](https://github.com/AgentsHarness/capri-hub/releases) 下载。
+[反馈问题](https://github.com/AgentsHarness/capri-hub/issues) 时请注明三端版本、部署方式、连接通道和复现步骤，移除访问令牌、配对码与私有地址。
 
-```bash
-# 生产务必设置 FE_TOKEN（浏览器门禁）
-FE_TOKEN=$(openssl rand -hex 24) go run ./cmd/capri-hub
-```
-
-### 本地出发布包
-
-想绕开 GitHub Actions，或只有本地改动要发时：
-
-```bash
-scripts/release-local.sh v0.5.1 --build-only          # 只构建到 dist/release/v0.5.1
-scripts/release-local.sh v0.5.1 --notes-file notes.md # 构建并创建/更新 GitHub Release
-```
-
-脚本在 tag 对应提交上构建 6 个平台二进制；`--allow-dirty` 可带未提交改动出包。
-
-### 配对码
-
-启动日志会打印 **6 位配对码**，15 分钟有效、过期自动轮换，所以那一行很快
-就过时了。随时查看当前有效的码：
-
-```bash
-capri-hub paircode           # 本机
-capri-hub paircode -rotate   # 立刻换一个新的（旧码失效）
-capri-hub paircode -json     # 给脚本用
-```
-
-也可以走 API（设了 `FE_TOKEN` 之后需要带 token）：
-
-```bash
-curl -H "Authorization: Bearer $FE_TOKEN" http://127.0.0.1:8787/api/pairing
-curl -X POST -H "Authorization: Bearer $FE_TOKEN" http://127.0.0.1:8787/api/pairing/rotate
-```
-
-默认端口：HTTP `8787`，QUIC UDP `8788`（无 QUIC 则 WebSocket）。
-
-## 把 Host 接进来
-
-在每台有 grok build 的机器上：
-
-```bash
-# 自行修改
-HUB_URL=https://<hub>
-HUB_PAIR_CODE=XXXXXX
-HOST_ID=pc
-HOST_NAME="家里的 Mac"
-# 可选：这台 Host 自己接口的密钥，和上面的 Hub FE_TOKEN 是两把、不必同值。
-# 本机跑 Host 又想让浏览器直连本机端口，留空最省事（默认只听回环）。
-FE_TOKEN=
-nohup ./capri-host >> capri-host.log 2>&1 & echo $! > capri-host.pid
-```
-
-配对一次即可，token 记在那台机器的 `~/.capri-host/hub.json`。然后用浏览器打开 `https://<hub>`，输入刚才的 `FE_TOKEN`，从左上角切换 Host。
-
-## 多用户
-
-Hub 支持在一台实例上接入多个互相隔离的用户：
-
-- `FE_TOKEN` 是 root 管理员令牌，管理员在「设置 → 访问与分享 → 用户」里创建用户。
-- 创建用户时只展示一次明文 token；hub 只保存 SHA-256 哈希，之后管理员看不到它，只能重置 token 或删除用户。
-- 用户用自己的 token 登录后，打开「添加 Host」拿到的配对码属于该用户；用这个码配对的 host 只出现在该用户的 host 列表里。
-- 普通用户只能访问自己名下 host 的 `/api/*`、事件流和偏好设置。
-- 管理员在 host 列表里也只能看到自己配对的 host，无法访问其他用户的 host；管理员权限只体现在「用户」管理页，可查看每个用户配对的 host、创建用户、重置 token 和删除用户。管理员看不到用户 token。
-- 用户可以在「设置 → 账号」里自行更换 token，旧 token 立即失效。
-- 同一用户接多台 host 时请给每台设置不同的 `HOST_ID`；`HOST_ID` 默认是 `local`，复用同一个 id 会把上一台顶掉。
-
-用户数据保存在 `HUB_DATA_DIR/users.json`，每个用户的偏好保存在
-`prefs-users.json`。备份 Hub 时把这几个文件一起备份即可。
-
-## 常用变量
-
-| 变量               | 默认   | 说明                                    |
-| ------------------ | ------ | --------------------------------------- |
-| `PORT`             | `8787` | HTTP 端口                               |
-| `QUIC_PORT`        | `8788` | Host 主通道（UDP）                      |
-| `FE_TOKEN`         | —      | root 管理员浏览器密钥；普通用户使用 `users.json` 中的用户 token。生产必设。与各台 Host 自己的 `FE_TOKEN` 相互独立，不要求同值 |
-| `REQUIRE_FE_TOKEN` | —      | 设为 `1` 时，没配 `FE_TOKEN` 会拒绝启动 |
-| `HUB_DATA_DIR`     | `~/.capri-hub` | 状态目录（`hub.json` / `prefs.json` / `users.json` / `prefs-users.json` / `guests.json`）。容器部署设为 `/data` |
-| `QUIC_ALLOW_SELF_SIGNED` | — | 设了 `FE_TOKEN` 又没有真证书时，必须设为 `1`，否则 QUIC 关闭、Host 退回 WebSocket |
-| `CORS_ORIGINS`     | `*`    | 生产写成前端真实源                      |
-| `CAPRI_LOG_LEVEL`    | `info` | 设为 `debug` 才打印每条被拒事件的逐条明细（seq 回退、非对象事件跳过）；非法值回落 `info` |
-
-## 项目生态
-
-|                     项目                                      |            简介               |
-| --------------------------------------------------------- | ------------------------- |
-| [AgentsHarness](https://github.com/AgentsHarness)         | 总项目                    |
-| [capri-host](https://github.com/AgentsHarness/capri-host) | Agent 节点，内嵌 Capri FE |
-| [capri-fe](https://github.com/AgentsHarness/capri-fe)     | WebUI                     |
-
-## 友情链接
-
-[Linux.do](https://linux.do)
-
-MIT
-
-## 跨平台开发（WSL / macOS / Windows）
-
-仓库统一使用 LF 换行，Windows 专用脚本（`.bat` / `.cmd` / `.ps1`）保留 CRLF，规则见 `.gitattributes`。
-
-在 WSL 中开发时建议：
-
-```bash
-git config core.autocrlf input
-git config core.filemode false
-```
-
-把仓库放在 WSL 的 Linux 文件系统（例如 `~/projects/capri-hub`），不要长期直接在 `/mnt/c` 或 `/mnt/d` 挂载盘里开发；挂载盘的文件权限和换行更容易产生 Git 噪音。修改换行策略时，单独执行 `git add --renormalize .` 并提交，不要混进功能改动。
+[AgentsHarness](https://github.com/AgentsHarness) · [Capri Host](https://github.com/AgentsHarness/capri-host) · [Capri FE](https://github.com/AgentsHarness/capri-fe) · [Linux.do](https://linux.do) · [MIT 许可](LICENSE)

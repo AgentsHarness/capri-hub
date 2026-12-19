@@ -10,8 +10,7 @@ imports), so `capri-host` and `capri-hub` cannot drift apart on the protocol.
   [`PROTOCOL-V2.md`](./PROTOCOL-V2.md) — the filename is historical; the
   contents specify wire version 3.
 - **Reliability model and fault matrix:** the reliable-delivery and liveness
-  sections of [`PROTOCOL-V2.md`](./PROTOCOL-V2.md). The v2 protocol lecture
-  (`../docs/session-v2-protocol-lecture.html`) is historical background.
+  sections of [`PROTOCOL-V2.md`](./PROTOCOL-V2.md).
 - **Transport specifics:** `../internal/hub/PROTOCOL.md` and
   `acp-host/internal/hub/PROTOCOL.md`.
 
