@@ -39,8 +39,7 @@ type Stats struct {
 	// LateRelayChunks counts chunked respond frames for an unknown reqId
 	// (dropped by design; see RespondChunk).
 	LateRelayChunks uint64 `json:"lateRelayChunks,omitempty"`
-	// Relay is the process-wide relay latency and outcome summary. It is a
-	// coarse debug histogram, not a metrics contract.
+	// Relay combines cumulative counters with recent latency percentiles.
 	Relay         relayStatSnapshot `json:"relay"`
 	UptimeSeconds int64             `json:"uptimeSeconds"`
 }
@@ -49,6 +48,7 @@ type Stats struct {
 // read through hostState accessors so the registry itself stays private
 // (lock order h.mu → hs.mu, as everywhere else).
 func (h *Hub) Stats() Stats {
+	relay := h.relayStats.snapshot()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	out := Stats{
@@ -57,7 +57,7 @@ func (h *Hub) Stats() Stats {
 		FEDropped:       h.feStats.dropped.Load(),
 		FEResyncs:       h.feStats.resyncs.Load(),
 		LateRelayChunks: h.lateRelayChunks.Load(),
-		Relay:           h.relayStats.snapshot(),
+		Relay:           relay,
 	}
 	if cur := h.subs.Load(); cur != nil {
 		out.Subscribers = len(*cur)

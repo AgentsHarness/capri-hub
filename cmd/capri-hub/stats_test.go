@@ -61,6 +61,10 @@ func TestStatsEndpoint(t *testing.T) {
 			t.Errorf("stats lost %q: %v", key, body)
 		}
 	}
+	relay, _ := body["relay"].(map[string]any)
+	if relay["percentileSamples"] != float64(0) {
+		t.Errorf("expected zero percentile samples before traffic, got %v", relay)
+	}
 
 	// Unauthenticated and guest callers are refused.
 	if res, _ := getStats(t, srv, ""); res.StatusCode != 401 {

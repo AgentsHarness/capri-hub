@@ -25,6 +25,7 @@ type WorkspaceCapabilities struct {
 	GitWrite      bool `json:"gitWrite"`
 	GitSync       bool `json:"gitSync"`
 	Worktree      bool `json:"worktree"`
+	FileBrowse    bool `json:"fileBrowse,omitempty"`
 }
 
 type GitLogEntry struct {
