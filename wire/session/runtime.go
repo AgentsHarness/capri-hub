@@ -72,6 +72,7 @@ type Command struct {
 }
 
 type ModelCatalog struct {
+	Deferred        bool           `json:"deferred,omitempty"`
 	SupportsImages  *bool          `json:"supportsImages,omitempty"`
 	CurrentModelID  string         `json:"currentModelId"`
 	ReasoningEffort string         `json:"reasoningEffort"`

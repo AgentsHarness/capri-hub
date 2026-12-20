@@ -35,6 +35,7 @@ type AgentPresetOption struct {
 }
 
 type RuntimeModes struct {
+	Deferred     bool                `json:"deferred,omitempty"`
 	Permission   string              `json:"permission"`
 	Options      []ModeOption        `json:"options"`
 	Plan         *bool               `json:"plan,omitempty"`
