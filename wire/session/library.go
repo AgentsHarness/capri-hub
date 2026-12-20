@@ -14,6 +14,7 @@ const (
 	NativeHistorySearch = "nativeHistorySearch"
 	NativeArchive       = "nativeArchive"
 	NativeDelete        = "nativeDelete"
+	NativeDirectDelete  = "nativeDirectDelete"
 )
 
 type ArchiveAction = string
@@ -23,6 +24,7 @@ const (
 	ArchiveSession        = "archive"
 	RestoreSession        = "restore"
 	DeleteArchivedSession = "delete"
+	DeleteVisibleSession  = "deleteDirect"
 )
 
 type NativeSearchRequest struct {
