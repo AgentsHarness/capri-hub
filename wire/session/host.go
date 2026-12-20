@@ -140,6 +140,10 @@ type SessionState struct {
 	// AwaitingInput: a permission / x.ai question is pending for this session.
 	AwaitingInput   bool          `json:"awaitingInput"`
 	LastActiveAt    int64         `json:"lastActiveAt,omitempty"`
+	LastTurnAt      int64         `json:"lastTurnAt,omitempty"`
+	LastTurnFailed  bool          `json:"lastTurnFailed,omitempty"`
+	LastPromptID    string        `json:"lastPromptId,omitempty"`
+	LastAction      string        `json:"lastAction,omitempty"`
 	CreatedAt       int64         `json:"createdAt,omitempty"`
 	Context         *ContextUsage `json:"context,omitempty"`
 	CurrentModelID  string        `json:"currentModelId,omitempty"`

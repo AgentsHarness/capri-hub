@@ -29,9 +29,9 @@ func TestGuestInteractionStatusAndHistory(t *testing.T) {
 	if owner["pendingRequests"] == nil || owner["runtimes"].([]any)[0].(map[string]any)["capabilities"].(map[string]any)["clientResponse"] != true {
 		t.Fatal(owner)
 	}
-	for _, path := range []string{"client-response", "permission-response", "events"} {
+	for _, path := range []string{"client-response", "permission-response", "events", "session-overview", "prompt/status"} {
 		method := http.MethodPost
-		if path == "events" {
+		if path == "events" || path == "session-overview" {
 			method = http.MethodGet
 		}
 		res, _ := f.do(t, f.guest.Token, method, "/api/"+path+"?host=h1", nil)

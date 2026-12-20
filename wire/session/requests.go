@@ -5,6 +5,7 @@ package session
 const (
 	EventsPath        = "/events"
 	StatusPath        = "/api/status"
+	OverviewPath      = "/api/session-overview"
 	RuntimesPath      = "/api/runtimes"
 	HostConfigPath    = "/api/host/config"
 	DetectRuntimePath = "/api/host/detect-runtime"
@@ -20,6 +21,7 @@ const (
 	ClosePath         = "/api/session-close"
 	DeletePath        = "/api/session-delete"
 	PromptPath        = "/api/prompt"
+	PromptStatusPath  = "/api/prompt/status"
 	CancelPath        = "/api/cancel"
 	QueuePath         = "/api/queue/status"
 	RespondPath       = "/api/client-response"

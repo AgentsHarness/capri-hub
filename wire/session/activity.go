@@ -88,6 +88,7 @@ type ActivitySource[T any] struct {
 
 type ActivityTask struct {
 	TaskID      string `json:"taskId"`
+	ToolCallID  string `json:"toolCallId,omitempty"`
 	SessionID   string `json:"sessionId"`
 	Command     string `json:"command,omitempty"`
 	Description string `json:"description,omitempty"`
