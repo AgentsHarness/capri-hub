@@ -98,6 +98,7 @@ type ClientResponse struct {
 }
 
 type SetModelRequest struct {
+	Fast            *bool  `json:"fast,omitempty"`
 	RuntimeID       string `json:"runtimeId,omitempty"`
 	ModelID         string `json:"modelId"`
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`

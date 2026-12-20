@@ -75,6 +75,7 @@ type ModelCatalog struct {
 	SupportsImages  *bool          `json:"supportsImages,omitempty"`
 	CurrentModelID  string         `json:"currentModelId"`
 	ReasoningEffort string         `json:"reasoningEffort"`
+	Fast            bool           `json:"fast,omitempty"`
 	AvailableModels []CatalogModel `json:"availableModels"`
 }
 
@@ -91,6 +92,7 @@ type CatalogModel struct {
 	EffortOptions          []EffortOption `json:"effortOptions,omitempty"`
 	ContextWindow          int64          `json:"contextWindow,omitempty"`
 	SupportsReasoning      *bool          `json:"supportsReasoning,omitempty"`
+	SupportsFast           bool           `json:"supportsFast,omitempty"`
 	ReasoningEfforts       []string       `json:"reasoningEfforts,omitempty"`
 }
 

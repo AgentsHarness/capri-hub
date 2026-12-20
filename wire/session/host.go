@@ -11,6 +11,7 @@ type SessionConfig struct {
 	RuntimeContextWindow  uint64           `json:"runtimeContextWindow,omitempty"`
 	RuntimeModel          string           `json:"runtimeModel,omitempty"`
 	RuntimeEffort         string           `json:"runtimeEffort,omitempty"`
+	RuntimeFast           *bool            `json:"runtimeFast,omitempty"`
 	Cwd                   string           `json:"cwd"`
 	AdditionalDirectories []string         `json:"additionalDirectories"`
 	MCPServers            []map[string]any `json:"mcpServers"`
