@@ -413,14 +413,9 @@ func criticalEvent(ev Event) bool {
 // deliver runs on the host fan-out path, and waiting inline on a wedged
 // browser's full channel used to slow every other browser watching that host
 // (and, before the per-host queue, the host read loop itself). Drop
-// accounting and resync escalation live in noteDrop.
+// accounting and resync escalation live in noteDrop. Host events have
+// already passed the subscriber filter and guest projection in broadcast.
 func (s *feSubscriber) deliver(ev Event) {
-	if s.role == "guest" {
-		ev = guestProjection(ev)
-		if ev == nil {
-			return
-		}
-	}
 	s.enqueue(ev, criticalEvent(ev))
 }
 

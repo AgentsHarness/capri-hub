@@ -203,7 +203,7 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 			// handler needs longer. Check and retire under the same lock
 			// as handleFrame and resolvePendingLocked so a ready reply wins.
 			h.mu.Lock()
-			if h.pending[hostID][reqID] == pr && pr.nextChunk == 0 && len(pr.parked) == 0 && sess.proto.downAcked() < seq {
+			if h.pending[hostID][reqID] == pr && !pr.received && sess.proto.downAcked() < seq {
 				h.dropPendingLocked(hostID, reqID)
 				h.mu.Unlock()
 				return RelayResponse{}, &RelayError{Status: 503, Code: "unknown", Message: "host 正在重连"}
@@ -413,12 +413,29 @@ func (h *Hub) hostParkedLocked(hostID string) (chunks, bytes int) {
 // bounds fails only that request with 502 + abort, never the session.
 func (h *Hub) acceptRespond(hostID string, f wire.Frame) (known, notify bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	pr := h.pending[hostID][f.ReqID]
 	if pr == nil {
 		h.lateRelayChunks.Add(1)
 		h.addAbortTombstoneLocked(hostID, f.ReqID)
+		h.mu.Unlock()
 		return false, false
+	}
+	pr.received = true // proof of delivery, even while decoding the first chunk
+	h.mu.Unlock()
+
+	// Same-epoch handover can overlap two readers. Serialize only those
+	// working on this request, and let cancellations proceed independently.
+	pr.responseMu.Lock()
+	defer pr.responseMu.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pending[hostID][f.ReqID] != pr {
+		return false, false
+	}
+	if f.ChunkSeq == 0 {
+		// Respond and RespondChunk use implicit order. Wire frames always
+		// have a nonzero ChunkSeq, enforced by wire.Decode.
+		f.ChunkSeq = pr.nextChunk + 1
 	}
 	if f.ChunkSeq <= pr.nextChunk {
 		// Repair a lost response acknowledgement.
@@ -426,6 +443,9 @@ func (h *Hub) acceptRespond(hostID string, f wire.Frame) (known, notify bool) {
 		return true, false
 	}
 	if f.ChunkSeq > pr.nextChunk+1 {
+		if _, dup := pr.parked[f.ChunkSeq]; dup {
+			return true, false
+		}
 		weight := len(f.Chunk) + len(f.Body)
 		chunks, bytes := h.hostParkedLocked(hostID)
 		if chunks+1 > maxParkedRelayChunksPerHost || bytes+weight > maxParkedRelayBytesPerHost {
@@ -437,96 +457,94 @@ func (h *Hub) acceptRespond(hostID string, f wire.Frame) (known, notify bool) {
 		if pr.parked == nil {
 			pr.parked = make(map[uint64]wire.Frame)
 		}
-		if _, dup := pr.parked[f.ChunkSeq]; !dup {
-			pr.parked[f.ChunkSeq] = f
-			pr.parkedBytes += weight
-		}
+		pr.parked[f.ChunkSeq] = f
+		pr.parkedBytes += weight
 		return true, false
 	}
 
-	resolved, applied := h.applyRespondLocked(hostID, f.ReqID, pr, f)
-	notify = applied
-	for !resolved {
+	if f.ChunkSeq == 1 {
+		pr.chunkStatus = f.RespondStatus()
+		if !f.More && f.Encoding == "" && f.Chunk == "" {
+			// A single raw body needs neither a copy nor JSON re-validation.
+			resp := RelayResponse{Status: pr.chunkStatus, Body: f.Body}
+			h.resolvePendingLocked(hostID, f.ReqID, pr, resp, f.ChunkSeq)
+			return true, true
+		}
+	}
+
+	for {
+		// Decoding, growing the buffer and validating up to 28 MiB must
+		// not block other hosts. Publish only a fully applied chunk, and
+		// only if cancellation or a new epoch didn't retire it.
+		h.mu.Unlock()
+		body, err := appendRelayChunk(pr.chunks, f)
+		h.mu.Lock()
+		if h.pending[hostID][f.ReqID] != pr {
+			return true, false
+		}
+		if err != nil {
+			log.Printf("[capri-hub] host %s req %s: %v", hostID, f.ReqID, err)
+			h.failRelayRequestLocked(hostID, f.ReqID, err.Error())
+			return true, true
+		}
+		pr.nextChunk = f.ChunkSeq
+		if !f.More {
+			resp := RelayResponse{Status: pr.chunkStatus, Body: body}
+			h.resolvePendingLocked(hostID, f.ReqID, pr, resp, f.ChunkSeq)
+			return true, true
+		}
+		pr.chunks = body
+		h.queueRelayAckLocked(hostID, wire.RelayAck{ReqID: f.ReqID, Chunk: pr.nextChunk})
 		next, ok := pr.parked[pr.nextChunk+1]
 		if !ok {
-			break
+			return true, true
 		}
 		pr.parkedBytes -= len(next.Chunk) + len(next.Body)
 		delete(pr.parked, pr.nextChunk+1)
-		var applied bool
-		resolved, applied = h.applyRespondLocked(hostID, f.ReqID, pr, next)
-		notify = notify || applied
+		f = next
 	}
-	return true, notify
 }
 
-// applyRespondLocked applies one in-order chunk. resolved reports that the
-// pending entry is gone (answer delivered or request failed); applied reports
-// that the per-request ack moved or the request ended, so the caller knows to
-// push an hb. Callers hold h.mu.
-func (h *Hub) applyRespondLocked(hostID, reqID string, pr *pendingReq, f wire.Frame) (resolved, applied bool) {
-	status := f.RespondStatus()
-	if !pr.chunkStatusSet {
-		pr.chunkStatus = status
-		pr.chunkStatusSet = true
-	}
-
-	if f.Chunk != "" || f.Encoding != "" {
-		pr.chunked = true
-		// The only encoding defined today. An empty or unknown encoding with
-		// a chunk is a protocol error too: guessing would hand raw bytes to
-		// the response writer as if they were the body.
+// appendRelayChunk decodes directly into the assembled response. Grow
+// geometrically up to the body cap to avoid repeatedly copying a multi-MiB
+// prefix when the host sends a long run of 256 KiB chunks.
+func appendRelayChunk(body []byte, f wire.Frame) ([]byte, error) {
+	encoded := f.Chunk != "" || f.Encoding != ""
+	size := len(f.Body)
+	if encoded {
 		if f.Encoding != "base64" {
-			log.Printf("[capri-hub] host %s req %s: respond chunk encoding %q unsupported", hostID, reqID, f.Encoding)
-			h.failRelayRequestLocked(hostID, reqID, fmt.Sprintf("中继响应分块编码不受支持: %q", f.Encoding))
-			return true, true
+			return nil, fmt.Errorf("中继响应分块编码不受支持: %q", f.Encoding)
 		}
-		decoded, err := base64.StdEncoding.DecodeString(f.Chunk)
+		// AppendDecode ignores CR/LF. Only strip them when the upper bound
+		// would otherwise reject a valid frame at the size limit.
+		if base64.RawStdEncoding.DecodedLen(len(f.Chunk)) > maxChunkedRelayBody-len(body) {
+			f.Chunk = strings.ReplaceAll(f.Chunk, "\r", "")
+			f.Chunk = strings.ReplaceAll(f.Chunk, "\n", "")
+		}
+		size = base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(f.Chunk, "=")))
+	}
+	if size > maxChunkedRelayBody-len(body) {
+		return nil, fmt.Errorf("中继响应超过 %dMB 上限", maxChunkedRelayBody>>20)
+	}
+	if needed := len(body) + size; needed > cap(body) {
+		capacity := min(maxChunkedRelayBody, max(needed, 2*cap(body)))
+		grown := make([]byte, len(body), capacity)
+		copy(grown, body)
+		body = grown
+	}
+	if encoded {
+		var err error
+		body, err = base64.StdEncoding.AppendDecode(body, []byte(f.Chunk))
 		if err != nil {
-			log.Printf("[capri-hub] host %s req %s: respond chunk base64 decode: %v", hostID, reqID, err)
-			h.failRelayRequestLocked(hostID, reqID, "中继响应分块无法解码")
-			return true, true
+			return nil, errors.New("中继响应分块无法解码")
 		}
-		if len(pr.chunks)+len(decoded) > maxChunkedRelayBody {
-			log.Printf("[capri-hub] host %s req %s: chunked relay body over %d bytes, failing this request only",
-				hostID, reqID, maxChunkedRelayBody)
-			h.failRelayRequestLocked(hostID, reqID, fmt.Sprintf("中继响应超过 %dMB 上限", maxChunkedRelayBody>>20))
-			return true, true
-		}
-		pr.chunks = append(pr.chunks, decoded...)
-	} else if f.More || pr.chunked || pr.nextChunk > 0 {
-		// A raw-body fragment (no base64) is only meaningful as part of a
-		// multi-frame answer; a lone frame keeps the legacy Body path below.
-		pr.chunked = true
-		pr.chunks = append(pr.chunks, f.Body...)
+	} else {
+		body = append(body, f.Body...)
 	}
-
-	pr.nextChunk = f.ChunkSeq
-	applied = true
-	if f.More {
-		h.queueRelayAckLocked(hostID, wire.RelayAck{ReqID: reqID, Chunk: pr.nextChunk})
-		return false, applied
+	if !f.More && !json.Valid(body) {
+		return nil, errors.New("拼接后的中继响应不是合法 JSON")
 	}
-	pr.finalChunk = f.ChunkSeq
-
-	if !pr.chunked && f.ChunkSeq == 1 {
-		// Single-frame answer: preserve the original shape exactly, including
-		// an absent body and no JSON re-validation.
-		h.resolvePendingLocked(hostID, reqID, pr, RelayResponse{Status: status, Body: f.Body}, f.ChunkSeq)
-		return true, applied
-	}
-
-	body := pr.chunks
-	if !json.Valid(body) {
-		// The host wraps non-JSON bodies as JSON strings, so invalid bytes
-		// here are a protocol bug. A 502 is better than handing the FE
-		// bytes its JSON writer would choke on.
-		log.Printf("[capri-hub] host %s req %s: assembled relay body is not valid JSON (%d bytes)", hostID, reqID, len(body))
-		h.failRelayRequestLocked(hostID, reqID, "拼接后的中继响应不是合法 JSON")
-		return true, applied
-	}
-	h.resolvePendingLocked(hostID, reqID, pr, RelayResponse{Status: pr.chunkStatus, Body: body}, f.ChunkSeq)
-	return true, applied
+	return body, nil
 }
 
 // failRelayRequestLocked drops one pending request and answers it with a 502
@@ -557,14 +575,7 @@ var maxChunkedRelayBody = 28 << 20
 // in-process API used by tests and embedders; the wire path goes through
 // acceptRespond with the frame's real ChunkSeq.
 func (h *Hub) Respond(hostID, reqID string, resp RelayResponse) bool {
-	h.mu.Lock()
-	seq := uint64(1)
-	if pr := h.pending[hostID][reqID]; pr != nil {
-		seq = pr.nextChunk + 1
-	}
-	h.mu.Unlock()
-
-	f := wire.Frame{V: wire.ProtocolVersion, Type: wire.TypeRespond, ReqID: reqID, ChunkSeq: seq}
+	f := wire.Frame{V: wire.ProtocolVersion, Type: wire.TypeRespond, ReqID: reqID}
 	f.SetRespondStatus(resp.Status)
 	if len(resp.Body) > 0 {
 		f.Body = resp.Body
@@ -582,16 +593,9 @@ func (h *Hub) Respond(hostID, reqID string, resp RelayResponse) bool {
 // The assembled bytes are handed to the waiting relay caller as a normal
 // RelayResponse, so the browser and FE never see the split.
 func (h *Hub) RespondChunk(hostID, reqID string, status int, encoding, chunk string, more bool) bool {
-	h.mu.Lock()
-	seq := uint64(1)
-	if pr := h.pending[hostID][reqID]; pr != nil {
-		seq = pr.nextChunk + 1
-	}
-	h.mu.Unlock()
-
 	f := wire.Frame{
 		V: wire.ProtocolVersion, Type: wire.TypeRespond,
-		ReqID: reqID, ChunkSeq: seq, Encoding: encoding, Chunk: chunk, More: more,
+		ReqID: reqID, Encoding: encoding, Chunk: chunk, More: more,
 	}
 	f.SetRespondStatus(status)
 	known, _ := h.acceptRespond(hostID, f)

@@ -68,7 +68,8 @@ func handleInfo(w http.ResponseWriter, r *http.Request) {
 // seq > after. GET /api/events?host=X&after=N
 func handleEvents(h *hub.Hub) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		hostID := r.URL.Query().Get("host")
+		query := r.URL.Query()
+		hostID := query.Get("host")
 		if hostID == "" {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "需要 host 参数"})
 			return
@@ -78,20 +79,20 @@ func handleEvents(h *hub.Hub) http.HandlerFunc {
 			writeJSON(w, 403, map[string]any{"ok": false, "error": "无权访问该 Host"})
 			return
 		}
-		after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
+		after, _ := strconv.ParseUint(query.Get("after"), 10, 64)
 		evs := h.EventsAfter(hostID, after)
-		// Buffered events may carry pre-encoded wire bytes (hub.MarshalEvent
-		// returns them verbatim); hub-level frames marshal normally.
-		raws := make([]json.RawMessage, len(evs))
-		for i, ev := range evs {
-			b, err := hub.MarshalEvent(ev)
-			if err != nil {
-				writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
-				return
-			}
-			raws[i] = b
+		id, _ := json.Marshal(hostID)
+		end := append([]byte(`],"hostId":`), id...)
+		end = append(end, ",\"ok\":true}\n"...)
+		parts, size, err := eventFrameParts(evs, end)
+		if err != nil {
+			writeJSON(w, 500, map[string]any{"ok": false, "error": err.Error()})
+			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "hostId": hostID, "events": raws})
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(size))
+		w.WriteHeader(http.StatusOK)
+		_, _ = parts.WriteTo(w)
 	}
 }
 

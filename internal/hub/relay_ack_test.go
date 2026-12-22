@@ -120,6 +120,9 @@ func TestAcceptRespondParkedOverflowFailsOneRequest(t *testing.T) {
 	if known, _ := h.acceptRespond("h1", respondFrame("bad", 2, 200, []byte("x"), true)); !known {
 		t.Fatal("first parked chunk rejected")
 	}
+	if known, notify := h.acceptRespond("h1", respondFrame("bad", 2, 200, []byte("x"), true)); !known || notify {
+		t.Fatal("a duplicate consumed another slot in the full parking queue")
+	}
 	if known, _ := h.acceptRespond("h1", respondFrame("bad", 3, 200, []byte("y"), true)); !known {
 		t.Fatal("over-limit chunk reported an unknown request")
 	}
@@ -144,6 +147,37 @@ func TestAcceptRespondParkedOverflowFailsOneRequest(t *testing.T) {
 	case r := <-other.resp:
 		t.Fatalf("unrelated request was answered: %+v", r)
 	default:
+	}
+}
+
+func TestCancelWhileWaitingForResponseAssembly(t *testing.T) {
+	h := NewWithDir("")
+	pr := addChunkPending(h, "h1", "r1")
+	// Hold the per-request lock as if an earlier reader were decoding.
+	// A second reader must release the registry while it waits.
+	pr.responseMu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.acceptRespond("h1", respondFrame("r1", 1, 200, []byte("{}"), false))
+	}()
+	waitFor(t, func() bool {
+		if !h.mu.TryLock() {
+			return false
+		}
+		defer h.mu.Unlock()
+		return pr.received
+	}, time.Second)
+	h.dropPending("h1", "r1")
+	pr.responseMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("response reader did not exit after cancellation")
+	}
+	ack, ok := findRelayAck(h.relayAcks("h1"), "r1")
+	if !ok || !ack.Abort || ack.Done || len(pr.resp) != 0 {
+		t.Fatalf("cancelled assembly produced a response or lost its abort: %+v", ack)
 	}
 }
 

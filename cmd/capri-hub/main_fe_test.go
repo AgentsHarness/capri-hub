@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,67 @@ import (
 	"github.com/AgentsHarness/capri-hub/internal/hub"
 	"github.com/coder/websocket"
 )
+
+func TestCompressedFEAndGapPullAgree(t *testing.T) {
+	h := hub.NewWithDir("")
+	tickets := newFETicketStore()
+	const secret = "events-test"
+	srv := httptest.NewServer(buildHandler(h, secret, tickets, newPairLimiter(), nil))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const hostID = "host-\"&1"
+	host := dialPairedHost(t, ctx, srv, h, hostID, "Host <one>")
+	defer host.Close(websocket.StatusNormalClosure, "")
+	ticket, _ := tickets.issue("")
+	fe, _, err := websocket.Dial(ctx, strings.Replace(srv.URL, "http", "ws", 1)+"/ws/fe?c=1&ticket="+ticket, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fe.Close(websocket.StatusNormalClosure, "")
+	if _, _, err := fe.Read(ctx); err != nil { // hello
+		t.Fatal(err)
+	}
+
+	// Fill a whole batch and leave one event for the rearmed flush timer.
+	text := strings.Repeat("中<&>\"\n", 64)
+	for i := 1; i <= 17; i++ {
+		pushHostEvent(t, ctx, host, i, map[string]any{"type": "chunk", "text": text, "hostId": "stale"})
+	}
+	var live []any
+	for len(live) < 17 {
+		kind, raw, err := fe.Read(ctx)
+		if err != nil || kind != websocket.MessageBinary {
+			t.Fatalf("compressed batch: kind=%v err=%v", kind, err)
+		}
+		data, err := inflateUplink(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var frame struct {
+			V      int
+			Type   string
+			Events []any
+		}
+		if err := json.Unmarshal(data, &frame); err != nil || frame.V != 1 || frame.Type != "events" {
+			t.Fatalf("bad events frame: %v", err)
+		}
+		live = append(live, frame.Events...)
+	}
+	for i, raw := range live {
+		ev := raw.(map[string]any)
+		if ev["seq"] != float64(i+1) || ev["hostId"] != hostID || ev["text"] != text {
+			t.Fatalf("event %d lost ordering, tags or payload", i+1)
+		}
+	}
+	path := "/api/events?host=" + url.QueryEscape(hostID)
+	for after, want := range map[string][]any{"1": live[1:], "17": {}} {
+		status, gap, _ := callJSON(t, srv, secret, http.MethodGet, path+"&after="+after, nil)
+		if status != http.StatusOK || gap["hostId"] != hostID || gap["ok"] != true || !reflect.DeepEqual(gap["events"], want) {
+			t.Fatalf("gap pull after %s disagreed with live delivery", after)
+		}
+	}
+}
 
 // TestIntegrationFeWSHostFilter is the end-to-end half of the FE host
 // split: a browser that names a host on /ws/fe receives ONLY that host's

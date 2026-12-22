@@ -121,6 +121,29 @@ func drainFanout(hs *hostState) []Event {
 	}
 }
 
+func TestUnpairRetiresFanoutQueue(t *testing.T) {
+	h := NewWithDir("")
+	testPair(t, h, "h1", "H1")
+	hs := stageFanout(t, h, "h1", 1)
+	if !hubRaw(h, "h1", Event{"type": "chunk", "seq": 1}) {
+		t.Fatal("ingest failed")
+	}
+	if err := h.Unpair("h1"); err != nil {
+		t.Fatal(err)
+	}
+	if item := <-hs.fanout; hs.fanoutItemCurrent(item) {
+		t.Fatal("queued event survived unpair")
+	}
+	select {
+	case _, open := <-hs.fanout:
+		if open {
+			t.Fatal("extra event in retired queue")
+		}
+	default:
+		t.Fatal("fan-out worker would block after unpair")
+	}
+}
+
 // TestEpochResetQueuedBehindRetiredEvents: the subscribed{seq:baseline} reset
 // travels through the per-host fan-out queue, so it is delivered after the
 // items already queued for this host and before everything queued after it.

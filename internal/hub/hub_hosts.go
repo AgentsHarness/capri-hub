@@ -330,8 +330,7 @@ func eventsBytes(evs []Event) int {
 // ascending seq order, and compacts at the high-water mark. The receiver
 // delivers events in contiguous runs, so appends are the common path; the
 // splice keeps the ring ordered for EventsAfter's binary search even if a
-// caller ever hands over a non-monotonic batch. The copy (not a reslice)
-// keeps dropped Event maps from staying reachable via the old backing array.
+// caller ever hands over a non-monotonic batch.
 //
 // The ring is bounded by evBufByteCap as well as by eventBufCap: one giant
 // tool result must not pin hundreds of MB per host. Over the byte cap the
@@ -360,9 +359,10 @@ func (hs *hostState) bufferEventLocked(hostID string, ev Event) {
 			hs.evBufBytes -= eventBytes(hs.evBuf[cut])
 			cut++
 		}
-		kept := make([]Event, len(hs.evBuf)-cut)
-		copy(kept, hs.evBuf[cut:])
-		hs.evBuf = kept
+		// Under steady byte pressure this can run on every append. Release
+		// the evicted maps and let append amortize moving the retained tail.
+		clear(hs.evBuf[:cut])
+		hs.evBuf = hs.evBuf[cut:]
 		if !hs.evBufFuseLogged {
 			hs.evBufFuseLogged = true
 			log.Printf("[capri-hub] host %s: gap-pull buffer over %d bytes, dropping its oldest events (a FE rebuilds those from host history)",

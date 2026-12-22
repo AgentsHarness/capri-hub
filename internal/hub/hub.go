@@ -224,8 +224,7 @@ type RelayResponse struct {
 //
 // Answer assembly is ordered by the relay plane's per-request ChunkSeq:
 // nextChunk is the highest contiguous chunk applied (0 = none), parked holds
-// frames that arrived ahead of the gap, and finalChunk is the ChunkSeq that
-// resolved the request. The hub acknowledges progress per request through
+// frames that arrived ahead of the gap. The hub acknowledges progress through
 // relayAcks, independently of the session's cumulative seq.
 type pendingReq struct {
 	resp chan RelayResponse
@@ -234,17 +233,16 @@ type pendingReq struct {
 
 	// Ordered relay response assembly (see Hub.acceptRespond). A body over
 	// the host's relay chunk size arrives as several `respond` frames of
-	// base64; chunks accumulates the body bytes, chunkStatus is the status
-	// from the first applied frame, and chunked marks a multi-frame answer.
-	// Guarded by Hub.mu, like the map entry itself.
-	nextChunk      uint64
-	finalChunk     uint64
-	parked         map[uint64]wire.Frame
-	parkedBytes    int
-	chunks         []byte
-	chunkStatus    int
-	chunkStatusSet bool
-	chunked        bool
+	// base64. Only one reader can assemble a given request at once. Never
+	// wait for responseMu with Hub.mu held. Hub.mu guards the published
+	// chunk watermark, parked frames and the delivery flag.
+	responseMu  sync.Mutex
+	received    bool
+	nextChunk   uint64
+	parked      map[uint64]wire.Frame
+	parkedBytes int
+	chunks      []byte
+	chunkStatus int // status of the first chunk
 }
 
 // relayTombstone remembers how a request ended after its pending entry is
@@ -392,8 +390,8 @@ func (hs *hostState) fanoutItemCurrent(item fanoutItem) bool {
 
 // enqueueFanout hands one already-gated, already-buffered event to this
 // host's fan-out goroutine. Never blocks: a slow browser must not stall the
-// host read loop (see hostState.fanout). epoch is the value the caller gated
-// the event on.
+// host read loop (see hostState.fanout). Callers hold h.mu from the host
+// ownership check through the send, so Unpair can safely close the queue.
 func (hs *hostState) enqueueFanout(h *Hub, hostID string, ev Event, epoch uint64) {
 	ch := hs.fanoutQueue(h)
 	select {
@@ -421,8 +419,7 @@ func (hs *hostState) fanoutQueue(h *Hub) chan fanoutItem {
 			}
 		}()
 	})
-	hs.mu.Lock()
-	defer hs.mu.Unlock()
+	// Once publishes the channel to every sender. It is never replaced.
 	return hs.fanout
 }
 

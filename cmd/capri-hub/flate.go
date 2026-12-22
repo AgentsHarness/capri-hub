@@ -34,13 +34,33 @@ func parseUplinkLen(n uint32) (length uint32, compressed bool) {
 // response is not mistaken for a bad frame.
 var maxInflatedFrame = 32 << 20
 
+// Reuse flate's dictionary across frames, but never keep the transport's
+// input or lend a pooled slice to a caller. Recv may queue several frames.
+type uplinkInflater struct {
+	src bytes.Reader
+	zr  io.ReadCloser
+}
+
+var uplinkInflaterPool = sync.Pool{
+	New: func() any {
+		r := new(uplinkInflater)
+		r.zr = flate.NewReader(&r.src)
+		return r
+	},
+}
+
 // inflateUplink decompresses one raw-deflate uplink payload back into the
 // original JSON frame bytes.
 func inflateUplink(b []byte) ([]byte, error) {
-	zr := flate.NewReader(bytes.NewReader(b))
-	defer zr.Close()
+	r := uplinkInflaterPool.Get().(*uplinkInflater)
+	r.src.Reset(b)
 	// One byte past the cap distinguishes "exactly at the cap" from over it.
-	out, err := io.ReadAll(io.LimitReader(zr, int64(maxInflatedFrame)+1))
+	out, err := io.ReadAll(io.LimitReader(r.zr, int64(maxInflatedFrame)+1))
+	r.zr.Close()
+	r.src.Reset(nil)
+	if r.zr.(flate.Resetter).Reset(&r.src, nil) == nil {
+		uplinkInflaterPool.Put(r)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -311,6 +311,12 @@ func (h *Hub) Unpair(hostID string) error {
 	delete(h.hosts, hostID)
 	delete(h.relayTombstones, hostID)
 	hs.mu.Lock()
+	// Retire queued events before stopping the worker. No live epoch is
+	// zero, and re-pairing this id creates a new hostState and queue.
+	hs.epoch.Store(0)
+	if hs.fanout != nil {
+		close(hs.fanout)
+	}
 	hs.evBuf = nil
 	hs.evBufBytes = 0
 	hs.mu.Unlock()

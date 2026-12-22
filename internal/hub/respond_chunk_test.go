@@ -137,6 +137,36 @@ func TestRespondChunkOverLimitFailsOnlyThatRequest(t *testing.T) {
 	}
 }
 
+func TestRespondChunkExactLimitAndRawTail(t *testing.T) {
+	prev := maxChunkedRelayBody
+	maxChunkedRelayBody = 4
+	t.Cleanup(func() { maxChunkedRelayBody = prev })
+	h := NewWithDir("")
+	pr := addChunkPending(h, "h1", "ok")
+	// Padding and line breaks contribute no decoded bytes.
+	h.RespondChunk("h1", "ok", 207, "base64", "dA==", true)
+	h.RespondChunk("h1", "ok", 200, "base64", "cnVl\r\n", false)
+	select {
+	case got := <-pr.resp:
+		if got.Status != 207 || string(got.Body) != "true" {
+			t.Fatalf("exact limit: %+v", got)
+		}
+	default:
+		t.Fatal("body at the limit did not resolve")
+	}
+	pr = addChunkPending(h, "h1", "big")
+	h.RespondChunk("h1", "big", 200, "base64", chunkB64([]byte(" ")), true)
+	h.Respond("h1", "big", RelayResponse{Status: 200, Body: json.RawMessage("true")})
+	select {
+	case got := <-pr.resp:
+		if got.Status != 502 {
+			t.Fatalf("raw tail exceeded the assembled limit: %+v", got)
+		}
+	default:
+		t.Fatal("oversized body did not resolve")
+	}
+}
+
 // An unsupported (or missing) encoding is a protocol error for that one
 // request, not a body-less answer and not a session failure.
 func TestRespondChunkBadEncodingFailsRequest(t *testing.T) {

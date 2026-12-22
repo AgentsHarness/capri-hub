@@ -116,13 +116,7 @@ func (h *Hub) announceEpochReset(hs *hostState, baseline uint64) {
 		hs.enqueueFanout(h, hostID, ev, hs.epoch.Load())
 		return
 	}
-	if cur := h.subs.Load(); cur != nil {
-		for _, s := range *cur {
-			if s.watches(hostID) {
-				s.deliver(ev)
-			}
-		}
-	}
+	h.broadcastHost(hostID, ev)
 }
 
 // notifySubscribersCount pushes {v:1, type:"subscribers_changed", count:N}
@@ -181,18 +175,28 @@ func (h *Hub) Broadcast(ev Event) {
 // the global lock.
 func (h *Hub) broadcast(ev Event) {
 	cur := h.subs.Load()
-	if cur == nil {
+	if cur == nil || len(*cur) == 0 {
 		return
 	}
-	// hostId is stamped on the Event map by both ingest paths
-	// (appendEvent / RegisterRawEvents), so the filter is a map read, not
-	// a decode. Guest subscribers additionally need the top-level
-	// sessionId against their whitelist (see watchesEvent).
+	// Authorization is per socket. Redaction depends only on the event,
+	// so even a large tool payload is inspected at most once for guests.
+	var guestEvent Event
+	var projected bool
 	for _, s := range *cur {
 		if !s.watchesEvent(ev) {
 			continue
 		}
-		s.deliver(ev)
+		if s.role != "guest" {
+			s.deliver(ev)
+			continue
+		}
+		if !projected {
+			guestEvent = guestProjection(ev)
+			projected = true
+		}
+		if guestEvent != nil {
+			s.deliver(guestEvent)
+		}
 	}
 }
 
@@ -201,6 +205,22 @@ func (h *Hub) broadcast(ev Event) {
 // full guest filter; a control frame without one — the epoch-reset
 // `subscribed` — goes to every subscriber watching that host, guests included,
 // because it carries no session to whitelist.
+func (h *Hub) broadcastHost(hostID string, ev Event) {
+	if id, tagged := ev["hostId"].(string); tagged {
+		if id == hostID {
+			h.broadcast(ev)
+		}
+		return
+	}
+	if cur := h.subs.Load(); cur != nil {
+		for _, s := range *cur {
+			if s.watches(hostID) {
+				s.deliver(ev)
+			}
+		}
+	}
+}
+
 // broadcastToUser delivers a hub-level event to exactly one account's live
 // pages. It is used for prefs_changed, whose payload is the user's own prefs
 // document and must never reach another user.
@@ -220,23 +240,6 @@ func (h *Hub) broadcastToUser(userID string, ev Event) {
 		if s.role == "user" && s.userID == userID {
 			s.deliver(ev)
 		}
-	}
-}
-
-func (h *Hub) broadcastHost(hostID string, ev Event) {
-	cur := h.subs.Load()
-	if cur == nil {
-		return
-	}
-	_, tagged := ev["hostId"].(string)
-	for _, s := range *cur {
-		if !s.watches(hostID) {
-			continue
-		}
-		if tagged && !s.watchesEvent(ev) {
-			continue
-		}
-		s.deliver(ev)
 	}
 }
 

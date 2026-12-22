@@ -8,11 +8,75 @@ import (
 	"github.com/AgentsHarness/capri-hub/internal/hub"
 	"github.com/coder/websocket"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 )
+
+var (
+	eventsPrefix = []byte(`{"events":[`)
+	eventsComma  = []byte(",")
+	wsEventsEnd  = []byte(`],"type":"events","v":1}`)
+)
+
+// eventFrameParts prepares the complete JSON envelope before writing anything.
+// MarshalEvent returns either validated, host-tagged JSON or a freshly marshaled
+// map. Passing those bytes back through json.Marshal would scan and copy every
+// event once per subscriber and once more on each HTTP gap pull.
+func eventFrameParts(evs []hub.Event, end []byte) (net.Buffers, int, error) {
+	parts := make(net.Buffers, 0, 2*len(evs)+2)
+	parts = append(parts, eventsPrefix)
+	size := len(eventsPrefix) + len(end)
+	for i, ev := range evs {
+		raw, err := hub.MarshalEvent(ev)
+		if err != nil {
+			return nil, 0, err
+		}
+		if i > 0 {
+			parts = append(parts, eventsComma)
+			size++
+		}
+		parts = append(parts, raw)
+		size += len(raw)
+	}
+	return append(parts, end), size, nil
+}
+
+func writeEventsFrame(evs []hub.Event, compress bool, writeFrame func([]byte, bool) error) error {
+	parts, size, err := eventFrameParts(evs, wsEventsEnd)
+	if err != nil {
+		return err
+	}
+	if !compress || size < minCompressSize {
+		return writeFrame(bytes.Join(parts, nil), false)
+	}
+
+	// Stream into the compressor so a large batch needs only its compressed
+	// output in addition to the shared event bytes.
+	buf := flateBufPool.Get().(*bytes.Buffer)
+	defer func() {
+		if buf.Cap() > 1<<20 {
+			*buf = bytes.Buffer{}
+		} else {
+			buf.Reset()
+		}
+		flateBufPool.Put(buf)
+	}()
+	fw := flateWriterPool.Get().(*flate.Writer)
+	fw.Reset(buf)
+	_, writeErr := parts.WriteTo(fw)
+	closeErr := fw.Close()
+	flateWriterPool.Put(fw)
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return writeFrame(buf.Bytes(), true)
+}
 
 // handleFeWS: aggregated live event stream for browsers.
 //   - hello carries `seqs` (last event seq per host) so a reconnecting FE
@@ -115,52 +179,6 @@ func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 			}
 			return writeFrame(b, false)
 		}
-		writeEventsFrame := func(evs []hub.Event) error {
-			// Raw splice: pre-encoded events (host wire path) are
-			// concatenated verbatim — no re-marshal of event bodies.
-			// Semantically identical to the previous whole-frame marshal.
-			raws := make([]json.RawMessage, len(evs))
-			for i, ev := range evs {
-				b, err := hub.MarshalEvent(ev)
-				if err != nil {
-					return err
-				}
-				raws[i] = b
-			}
-			b, err := json.Marshal(map[string]any{"v": 1, "type": "events", "events": raws})
-			if err != nil {
-				return err
-			}
-			// Tiny frames compress poorly (flate header + sync marker);
-			// send them raw and let the browser skip decompression.
-			if !compress || len(b) < minCompressSize {
-				return writeFrame(b, false)
-			}
-			// flate (deflate-raw) — browsers decompress via
-			// DecompressionStream. Writer/buffer come from sync.Pool
-			// (see flateWriterPool / flateBufPool above).
-			fw := flateWriterPool.Get().(*flate.Writer)
-			buf := flateBufPool.Get().(*bytes.Buffer)
-			buf.Reset()
-			fw.Reset(buf)
-			_, werr := fw.Write(b)
-			cerr := fw.Close()
-			flateWriterPool.Put(fw)
-			if werr != nil {
-				flateBufPool.Put(buf)
-				return werr
-			}
-			if cerr != nil {
-				flateBufPool.Put(buf)
-				return cerr
-			}
-			// writeFrame consumes the slice synchronously; only after it
-			// returns is the buffer safe to hand back to the pool.
-			err = writeFrame(buf.Bytes(), true)
-			buf.Reset()
-			flateBufPool.Put(buf)
-			return err
-		}
 		// writeBatch keeps wire order across the two shapes a subscriber
 		// receives. `subscribed` is the only control frame the FE reads as a
 		// TOP-LEVEL frame (live.ts's `subscribed` branch, the same shape the
@@ -175,7 +193,7 @@ func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 					continue
 				}
 				if i > start {
-					if err := writeEventsFrame(evs[start:i]); err != nil {
+					if err := writeEventsFrame(evs[start:i], compress, writeFrame); err != nil {
 						return err
 					}
 				}
@@ -185,7 +203,7 @@ func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 				start = i + 1
 			}
 			if start < len(evs) {
-				return writeEventsFrame(evs[start:])
+				return writeEventsFrame(evs[start:], compress, writeFrame)
 			}
 			return nil
 		}
@@ -227,18 +245,14 @@ func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 			if len(batch) == 0 {
 				return nil
 			}
-			evs := batch
-			batch = make([]hub.Event, 0, 16)
-			if flushTimer != nil {
+			if flushCh != nil {
 				flushTimer.Stop()
-				select {
-				case <-flushTimer.C:
-				default:
-				}
-				flushTimer = nil
 				flushCh = nil
 			}
-			return writeBatch(evs)
+			err := writeBatch(batch)
+			clear(batch)
+			batch = batch[:0]
+			return err
 		}
 		defer func() {
 			if flushTimer != nil {
@@ -410,14 +424,18 @@ func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 					return
 				}
 				batch = append(batch, ev)
-				if len(batch) >= 16 {
+				if len(batch) == cap(batch) {
 					if err := flush(); err != nil {
 						return
 					}
-				} else if flushTimer == nil {
+				} else if flushCh == nil {
 					// Arm the flush: if no further events arrive within
 					// flushInterval, send what we have.
-					flushTimer = time.NewTimer(flushInterval)
+					if flushTimer == nil {
+						flushTimer = time.NewTimer(flushInterval)
+					} else {
+						flushTimer.Reset(flushInterval)
+					}
 					flushCh = flushTimer.C
 				}
 			}

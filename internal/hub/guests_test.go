@@ -386,6 +386,44 @@ func TestGuestBroadcastFilter(t *testing.T) {
 	}
 }
 
+func TestSharedGuestProjectionKeepsPerSubscriberScope(t *testing.T) {
+	h := NewWithDir("")
+	subscribe := func(sid string) chan Event {
+		t.Helper()
+		guest := GuestToken{Sessions: []GuestSession{{HostID: "h1", SessionID: sid}}}
+		ch, unsub, _, ok := h.TrySubscribeGuest(0, "h1", guest)
+		if !ok {
+			t.Fatal("guest subscription failed")
+		}
+		t.Cleanup(unsub)
+		return ch
+	}
+	first, other, second := subscribe("s1"), subscribe("s2"), subscribe("s1")
+	owner, unsub := h.Subscribe()
+	defer unsub()
+	h.broadcastHost("h1", Event{"type": "client_request", "hostId": "h1", "sessionId": "s1", "requestId": "private"})
+	h.broadcastHost("h1", Event{"type": "chunk", "hostId": "h1", "sessionId": "s2"})
+	for _, want := range []struct {
+		ch        chan Event
+		kind      string
+		requestID any
+	}{
+		{first, "client_request", nil},
+		{second, "client_request", nil},
+		{other, "chunk", nil},
+		{owner, "client_request", "private"},
+	} {
+		select {
+		case ev := <-want.ch:
+			if ev["type"] != want.kind || ev["requestId"] != want.requestID {
+				t.Fatalf("incorrect interaction projection: %+v", ev)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing scoped event")
+		}
+	}
+}
+
 // TestGuestKickOnRevoke: revoking a token kicks live guest subscribers.
 func TestGuestKickOnRevoke(t *testing.T) {
 	h := NewWithDir("")
