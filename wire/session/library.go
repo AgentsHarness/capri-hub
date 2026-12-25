@@ -12,6 +12,7 @@ const (
 //capri:capability
 const (
 	NativeHistorySearch = "nativeHistorySearch"
+	HistorySummaryOnly  = "historySummaryOnly"
 	NativeArchive       = "nativeArchive"
 	NativeDelete        = "nativeDelete"
 	NativeDirectDelete  = "nativeDirectDelete"

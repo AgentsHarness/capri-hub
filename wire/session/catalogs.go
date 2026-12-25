@@ -15,6 +15,12 @@ const (
 	DSHPluginsPath       = "/api/extensions/dsh/plugins/list"
 	DSHAgentsPath        = "/api/extensions/dsh/agents/list"
 	DSHWorkflowsPath     = "/api/extensions/dsh/workflows/list"
+	AGYMcpPath           = "/api/extensions/agy/mcp/list"
+	AGYMcpManagePath     = "/api/extensions/agy/mcp/manage"
+	AGYPluginsPath       = "/api/extensions/agy/plugins/list"
+	AGYPluginsManagePath = "/api/extensions/agy/plugins/manage"
+	AGYSkillsPath        = "/api/extensions/agy/skills/list"
+	AGYHooksPath         = "/api/extensions/agy/hooks/list"
 )
 
 //capri:capability
@@ -30,4 +36,10 @@ const (
 	DSHPlugins        = "dsh.plugins"
 	DSHAgents         = "dsh.agents"
 	DSHWorkflows      = "dsh.workflows"
+	AGYMcp            = "agy.mcp"
+	AGYMcpManage      = "agy.mcp.manage"
+	AGYPlugins        = "agy.plugins"
+	AGYPluginsManage  = "agy.plugins.manage"
+	AGYSkills         = "agy.skills"
+	AGYHooks          = "agy.hooks"
 )

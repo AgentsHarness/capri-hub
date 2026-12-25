@@ -12,7 +12,10 @@ const (
 )
 
 //capri:capability
-const FileReferences = "fileReferences"
+const (
+	FileReferences        = "fileReferences"
+	AdditionalDirectories = "additionalDirectories"
+)
 
 type WorkspaceCapabilities struct {
 	Version       int  `json:"version"`
