@@ -13,6 +13,7 @@ const (
 	SessionModes      = "sessionModes"
 	NativeGoalCommand = "nativeGoalCommand"
 	AgentPresets      = "agentPresets"
+	AgentPresetSwitch = "agentPresetSwitch"
 	DSHSkills         = "dsh.skills"
 	DSHTeam           = "dsh.team"
 	DSHTeamManage     = "dsh.team.manage"
@@ -31,7 +32,9 @@ type AgentPresetOption struct {
 	ID           string `json:"id"`
 	Name         string `json:"name,omitempty"`
 	Description  string `json:"description,omitempty"`
+	Color        string `json:"color,omitempty"`
 	SupportsPlan bool   `json:"supportsPlan"`
+	DuringTurn   bool   `json:"duringTurn,omitempty"`
 }
 
 type RuntimeModes struct {
@@ -44,13 +47,15 @@ type RuntimeModes struct {
 }
 
 type ModePatch struct {
-	Permission string `json:"permission,omitempty"`
-	Plan       *bool  `json:"plan,omitempty"`
+	Permission  string `json:"permission,omitempty"`
+	Plan        *bool  `json:"plan,omitempty"`
+	AgentPreset string `json:"agentPreset,omitempty"`
 }
 
 type RuntimeModesRequest struct {
 	RuntimeID string `json:"runtimeId"`
 	SessionID string `json:"sessionId,omitempty"`
+	Cwd       string `json:"cwd,omitempty"`
 }
 
 type SetRuntimeModeRequest struct {

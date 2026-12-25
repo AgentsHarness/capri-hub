@@ -20,7 +20,12 @@ const (
 	AGYPluginsPath       = "/api/extensions/agy/plugins/list"
 	AGYPluginsManagePath = "/api/extensions/agy/plugins/manage"
 	AGYSkillsPath        = "/api/extensions/agy/skills/list"
-	AGYHooksPath         = "/api/extensions/agy/hooks/list"
+	AGYHooksPath          = "/api/extensions/agy/hooks/list"
+	OpenCodeMcpPath       = "/api/extensions/opencode/mcp/list"
+	OpenCodeMcpManagePath = "/api/extensions/opencode/mcp/manage"
+	OpenCodePluginsPath   = "/api/extensions/opencode/plugins/list"
+	OpenCodeSkillsPath    = "/api/extensions/opencode/skills/list"
+	OpenCodeAgentsPath    = "/api/extensions/opencode/agents/list"
 )
 
 //capri:capability
@@ -42,4 +47,9 @@ const (
 	AGYPluginsManage  = "agy.plugins.manage"
 	AGYSkills         = "agy.skills"
 	AGYHooks          = "agy.hooks"
+	OpenCodeMcp       = "opencode.mcp"
+	OpenCodeMcpManage = "opencode.mcp.manage"
+	OpenCodePlugins   = "opencode.plugins"
+	OpenCodeSkills    = "opencode.skills"
+	OpenCodeAgents    = "opencode.agents"
 )
