@@ -343,7 +343,7 @@ func (s *feSubscriber) watchesEvent(ev Event) bool {
 		return true
 	}
 	switch ev["type"] {
-	case "commands_update", "queue_changed", "session_updates_chunk", "hello", "sessions_changed":
+	case "commands_update", "queue_changed", "inbox_changed", "session_updates_chunk", "hello", "sessions_changed":
 		return false
 	}
 	sid := eventSessionID(ev)
