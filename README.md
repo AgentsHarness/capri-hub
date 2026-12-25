@@ -142,4 +142,4 @@ go test ./...
 
 [反馈问题](https://github.com/AgentsHarness/capri-hub/issues) 时请注明三端版本、部署方式、连接通道和复现步骤，移除访问令牌、配对码与私有地址。
 
-[AgentsHarness](https://github.com/AgentsHarness) · [Capri Host](https://github.com/AgentsHarness/capri-host) · [Capri FE](https://github.com/AgentsHarness/capri-fe) · [Linux.do](https://linux.do) · [MIT 许可](LICENSE)
+[AgentsHarness](https://github.com/AgentsHarness) · [Capri Host](https://github.com/AgentsHarness/capri-host) · [Capri FE](https://github.com/AgentsHarness/capri-fe) · [Linux.do](https://linux.do) · [MITNC-1.0 许可](LICENSE)
