@@ -70,6 +70,8 @@ func NativeExtensionDependency(key string) string {
 		return base
 	}
 	switch key {
+	case CatalogPluginsToggle, CatalogPluginsCheck, CatalogPluginsUpdate:
+		return CatalogPluginsManage
 	case GrokMode:
 		return Permissions
 	case GrokBilling:
