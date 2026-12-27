@@ -3,7 +3,6 @@ package session
 const (
 	RuntimeModesPath   = "/api/runtime-modes"
 	SetRuntimeModePath = "/api/session/set-mode"
-	DSHSkillsPath      = "/api/extensions/dsh/skills/list"
 	DSHTeamPath        = "/api/extensions/dsh/team"
 	DSHTeamUpdatePath  = "/api/extensions/dsh/team/update"
 )
@@ -14,7 +13,6 @@ const (
 	NativeGoalCommand = "nativeGoalCommand"
 	AgentPresets      = "agentPresets"
 	AgentPresetSwitch = "agentPresetSwitch"
-	DSHSkills         = "dsh.skills"
 	DSHTeam           = "dsh.team"
 	DSHTeamManage     = "dsh.team.manage"
 )

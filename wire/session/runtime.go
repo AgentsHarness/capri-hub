@@ -12,11 +12,12 @@ const (
 
 //capri:capability
 const (
-	ModelCatalogCap = "modelCatalog"
-	ModelPreference = "modelPreference"
-	ModelSwitch     = "modelSwitch"
-	ReasoningEffort = "reasoningEffort"
-	ModelPreview    = "modelPreview"
+	ModelCatalogCap   = "modelCatalog"
+	ModelPreference   = "modelPreference"
+	ModelSwitch       = "modelSwitch"
+	ReasoningEffort   = "reasoningEffort"
+	ModelPreview      = "modelPreview"
+	DeferModelPreview = "deferModelPreview"
 	// A restored catalog may remap a model ID and omit its saved effort.
 	RestoreSavedEffort = "restoreSavedEffort"
 )
@@ -27,6 +28,9 @@ const (
 	// Reserve client-side prompt actions even when the command catalog
 	// offers a colliding command and the client lacks the action grant.
 	ReservedPromptCommands = "reservedPromptCommands"
+	// Skill invocation format modifiers for catalog.skills runtimes.
+	SkillBlockInput  = "skillBlockInput"
+	SkillColonPrefix = "skillColonPrefix"
 )
 
 //capri:capability
@@ -35,7 +39,6 @@ const (
 	SessionInfo     = "sessionInfo"
 	SessionStats    = "sessionStats"
 	SessionUsage    = "sessionUsage"
-	Billing         = "billing"
 	ContextUsageCap = "contextUsage"
 )
 
@@ -47,14 +50,22 @@ const (
 
 //capri:capability
 const (
-	Images      = "images"
-	Permissions = "permissions"
+	Images                  = "images"
+	Permissions             = "permissions"
+	InputPrediction         = "inputPrediction"
+	SubagentMessageTextOnly = "subagentMessageTextOnly"
+	ProcessSharedMode       = "processSharedMode"
+	DeviceAgentDisplay      = "deviceAgentDisplay"
+	CatalogRuntimeScoped    = "catalogRuntimeScoped"
+	CatalogWorkspaceWrite   = "catalogWorkspaceWrite"
 )
 
 // CapabilityVersion is the Host session protocol level, independent of the
-// transport frame version. Version 12 requires explicit session snapshots,
-// normalized command announcements and typed activity events.
-const CapabilityVersion = 12
+// transport frame version. Version 13 unifies runtime inventories under
+// /api/session/catalog/* with typed payloads, removes legacy duplicate session
+// endpoints and orphaned provider actions, and moves client UI traits onto
+// explicit capabilities.
+const CapabilityVersion = 13
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.

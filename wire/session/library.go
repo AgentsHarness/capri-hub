@@ -6,8 +6,8 @@ const (
 	ChangeArchivePath    = "/api/session/archive"
 )
 
-// SessionArchive is the legacy discovery flag. The native trash and search
-// actions are independently granted by the owning driver.
+// SessionArchive indicates read-only native archive replay without a live
+// session/load recap stream. Trash and search actions are granted separately.
 //
 //capri:capability
 const (

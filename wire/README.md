@@ -27,7 +27,7 @@ Both documents above only record how one side uses a frame; where they and
 | `unit.go` | transport units: 32KiB framing, split and reassembly |
 | `identity.go` | epoch, `CloseReason` and the one WS/QUIC close table |
 | `limits.go` | `Liveness` / `Limits` defaults and their validation |
-| `session/` | Capri HTTP requests, runtime capabilities, roster, history, context, and usage contracts for direct and relayed clients |
+| `session/` | Capri v13 HTTP requests, runtime capabilities, typed `catalog.*` inventories, roster, history, context, and usage contracts (`go run ./gen -check` verifies generated TS modules) |
 | `events/` | Shared delivery, trimming, terminal and rendering rules for browser events |
 
 ## How the binaries consume it

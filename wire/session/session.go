@@ -8,7 +8,6 @@ const (
 	DetailsPath = "/api/session/info"
 	UsagePath   = "/api/session/usage"
 	StatsPath   = "/api/session-stats"
-	ReportPath  = "/api/usage-report"
 	CompactPath = "/api/session/compact"
 )
 

@@ -13,7 +13,6 @@ const (
 	HubDisconnectPath   = "/api/hub/disconnect"
 	LocalDirsPath       = "/api/local/dirs"
 	LocalMkdirPath      = "/api/local/mkdir"
-	ShellPath           = "/api/shell"
 )
 
 // Repository operations return their results directly in the response envelope.

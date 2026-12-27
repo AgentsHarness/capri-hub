@@ -12,8 +12,6 @@ const (
 	Shell               = "shell"
 	ImageHandshake      = "imageHandshake"
 	LiteralSlashPadding = "literalSlashPadding"
-	GrokAgents          = "grok.agents"
-	GrokAgentsManage    = "grok.agents.manage"
 	GrokPersonas        = "grok.personas"
 	GrokPersonasManage  = "grok.personas.manage"
 	GrokMemory          = "grok.memory"
@@ -22,26 +20,11 @@ const (
 	GrokSettingsManage  = "grok.settings.manage"
 	GrokModels          = "grok.models"
 	GrokModelsManage    = "grok.models.manage"
-	GrokMcp             = "grok.mcp"
-	GrokMcpManage       = "grok.mcp.manage"
-	GrokSkills          = "grok.skills"
-	GrokSkillsManage    = "grok.skills.manage"
-	GrokHooks           = "grok.hooks"
-	GrokHooksManage     = "grok.hooks.manage"
-	GrokWorkflows       = "grok.workflows"
-	GrokWorkflowsManage = "grok.workflows.manage"
 	GrokFs              = "grok.fs"
-	GrokFsManage        = "grok.fs.manage"
-	GrokGit             = "grok.git"
-	GrokGitManage       = "grok.git.manage"
-	GrokSessions        = "grok.sessions"
-	GrokSessionsManage  = "grok.sessions.manage"
+	GrokTerminal        = "grok.terminal"
+	GrokTerminalManage  = "grok.terminal.manage"
 	HostGoal            = "host.goal"
 	HostGoalManage      = "host.goal.manage"
-	GrokMcpCall         = "grok.mcp.call"
-	GrokMcpAuth         = "grok.mcp.auth"
-	GrokPlugins         = "grok.plugins"
-	GrokBilling         = "grok.billing"
 	GrokHistorySearch   = "grok.historySearch"
 	GrokMode            = "grok.mode"
 	GrokBtw             = "grok.btw"
@@ -50,7 +33,6 @@ const (
 	GrokMedia           = "grok.media"
 	GrokLoop            = "grok.loop"
 	GrokRestart         = "grok.restart"
-	GrokFeedback        = "grok.feedback"
 	GrokPlan            = "grok.plan"
 )
 
@@ -70,24 +52,12 @@ func NativeExtensionDependency(key string) string {
 		return base
 	}
 	switch key {
+	case CatalogMcpToggleTool:
+		return CatalogMcpManage
 	case CatalogPluginsToggle, CatalogPluginsCheck, CatalogPluginsUpdate:
 		return CatalogPluginsManage
 	case GrokMode:
 		return Permissions
-	case GrokBilling:
-		return Billing
-	case CodexMcpCall, CodexMcpAuth, CodexMcpStream:
-		return CodexMcp
-	case DSHMcpCall, DSHMcpAuth:
-		return DSHMcp
-	case PiMcpCall, PiMcpAuth:
-		return PiMcp
-	case GrokMcpCall, GrokMcpAuth:
-		return GrokMcp
-	case GrokPluginsInspect:
-		return GrokPlugins
-	case GrokSubagent:
-		return SubagentList
 	}
 	return ""
 }
