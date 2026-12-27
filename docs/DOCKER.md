@@ -5,7 +5,7 @@ hub 是纯 Go、无 cgo、不内嵌前端，所以镜像就是一个静态二进
 
 ```
 ghcr.io/agentsharness/capri-hub:latest     # 跟随最新 tag
-ghcr.io/agentsharness/capri-hub:v1.2.3     # 具体版本
+ghcr.io/agentsharness/capri-hub:1.0.9      # 具体版本
 ghcr.io/agentsharness/capri-hub:sha-abc1234
 ```
 
@@ -13,7 +13,7 @@ ghcr.io/agentsharness/capri-hub:sha-abc1234
 
 ## 快速开始
 
-服务器上只需要 `docker-compose.yml` 和 `.env` 两个文件，不必 clone 仓库。
+拉取 GHCR 私有镜像需要读取权限，先运行 `docker login ghcr.io`。使用预构建镜像时，准备 `docker-compose.yml` 和 `.env.example` 即可。也可按 [README](../README.md#1-启动-hub) 从公开源码构建本地镜像。
 
 ```bash
 cp .env.example .env
@@ -23,7 +23,7 @@ $EDITOR .env
 # 状态目录。容器以 uid 10001 运行，所以宿主机上要把目录给它。
 mkdir -p data && sudo chown -R 10001:10001 data
 
-docker compose up -d
+docker compose up -d --pull missing
 docker compose logs -f            # 看启动日志
 ```
 

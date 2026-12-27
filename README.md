@@ -55,15 +55,22 @@ openssl rand -hex 32
 
 把生成的随机值填入 `.env` 的 `FE_TOKEN`，作为管理员的登录令牌。保持 `REQUIRE_FE_TOKEN=1`。不要把 `.env` 提交到仓库。只需要 WebSocket 时，可先将 `QUIC_ALLOW_SELF_SIGNED` 设为 `0`，不配置 QUIC 证书。
 
+Compose 默认使用 GHCR 上的私有镜像。有读取权限时先运行 `docker login ghcr.io`。也可以在刚克隆的仓库中用公开源码构建 v1.0.9，将镜像标记为 Compose 使用的本地名称：
+
+```bash
+git switch --detach v1.0.9
+docker build --build-arg VERSION=1.0.9 -t ghcr.io/agentsharness/capri-hub:latest .
+```
+
 ```bash
 mkdir -p data
 sudo chown 10001:10001 data
-docker compose up -d
+docker compose up -d --pull missing
 docker compose ps
 curl -fsS http://127.0.0.1:8787/health
 ```
 
-[Compose 文件](docker-compose.yml) 默认拉取 `ghcr.io/agentsharness/capri-hub:latest`，支持 amd64 和 arm64。容器以 `10001:10001` 运行，将状态写入挂载的 `./data`。HTTP 仅映射到宿主机回环地址。
+[Compose 文件](docker-compose.yml) 使用 `ghcr.io/agentsharness/capri-hub:latest`，支持 amd64 和 arm64。容器以 `10001:10001` 运行，将状态写入挂载的 `./data`。HTTP 仅映射到宿主机回环地址。
 
 ### 2. 部署网页和反向代理
 
