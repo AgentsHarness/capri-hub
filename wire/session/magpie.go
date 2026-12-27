@@ -4,6 +4,29 @@ package session
 // Magpie is queried on the selected device, independently of the active agent.
 const MagpieUsagePath = "/api/host/magpie/usage"
 
+// Omitted mode keeps the original synchronous snapshot for older clients.
+type MagpieMode = string
+
+//capri:enum MagpieMode
+const (
+	MagpieOpen    = "open"
+	MagpieRead    = "read"
+	MagpieRefresh = "refresh"
+)
+
+func ParseMagpieMode(values []string) (MagpieMode, bool) {
+	if len(values) == 0 {
+		return "", true
+	}
+	if len(values) == 1 {
+		switch values[0] {
+		case MagpieOpen, MagpieRead, MagpieRefresh:
+			return values[0], true
+		}
+	}
+	return "", false
+}
+
 type MagpiePeriod = string
 
 //capri:enum MagpiePeriod
@@ -50,6 +73,7 @@ type MagpieQuota struct {
 	Windows     []MagpieWindow `json:"windows,omitempty"`
 	Usage       *MagpieTotals  `json:"usage,omitempty"`
 	ReadAt      string         `json:"readAt,omitempty"`
+	Stale       bool           `json:"stale,omitempty"`
 	Until       string         `json:"until,omitempty"`
 	Unavailable bool           `json:"unavailable,omitempty"`
 }
@@ -90,6 +114,7 @@ type MagpieUsage struct {
 
 type MagpieSnapshot struct {
 	HostID     string        `json:"hostId"`
+	Refreshing bool          `json:"refreshing,omitempty"`
 	Quotas     []MagpieQuota `json:"quotas"`
 	Usage      *MagpieUsage  `json:"usage,omitempty"`
 	QuotaError string        `json:"quotaError,omitempty"`

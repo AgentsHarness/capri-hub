@@ -188,6 +188,14 @@ func handleRelay(h *hub.Hub) http.HandlerFunc {
 				return
 			}
 			path += "?period=" + period
+			mode, valid := capri.ParseMagpieMode(query["mode"])
+			if !valid {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "额度刷新模式无效"})
+				return
+			}
+			if mode != "" {
+				path += "&mode=" + mode
+			}
 		}
 		if !ident.isGuest() && r.Method == http.MethodGet && strings.HasPrefix(path, capri.ExtensionPrefix) {
 			// Only forward the extension target. Hub routing, credentials and
