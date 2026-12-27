@@ -13,7 +13,7 @@
   <a href="#常见问题">常见问题</a>
 </p>
 
-**Capri 是轻量级的多 Agent 远程协作平台。** Hub 负责设备配对、访问控制和消息转发。**Pi、Grok Build、Codex 和 DeepSeek Harness** 运行在各自的 Host 上，Hub 不执行命令，也不需要安装这些 Agent。
+**Capri 是轻量级的多 Agent 远程协作平台。** Hub 负责设备配对、访问控制和消息转发。**Pi、Grok Build、Codex、DeepSeek Harness、Antigravity CLI 和 OpenCode V2** 运行在各自的 Host 上，Hub 不执行命令，也不需要安装这些 Agent。
 
 > **要使用中继，必须在自己的服务器上部署 Hub，并单独部署 [Capri FE](https://github.com/AgentsHarness/capri-fe#独立部署)。** 如果只在本机使用，直接[下载 Capri Host](https://github.com/AgentsHarness/capri-host/releases/latest) 即可，它已内置网页。
 
@@ -27,10 +27,12 @@
 ## 三端如何连接
 
 ```text
-Capri FE ── HTTPS / WSS ──► Capri Hub ◄── QUIC / WSS ── Capri Host × N
+Capri FE ── HTTPS / WSS ──► Capri Hub ◄── WSS 或可选的 QUIC ── Capri Host × N
 ```
 
 箭头表示连接由谁发起。每台 [Host](https://github.com/AgentsHarness/capri-host) 主动连出，路由器无需给工作电脑做端口映射。连接建立后，浏览器可以双向收发任务、输出和审批请求。
+
+v1.0.9 使用会话协议 v13，Host 与 Hub 之间沿用 wire v3。从 v1.0.8 升级时，请同步更新 Hub、各台 Host 和独立部署的 FE，然后刷新浏览器。
 
 - **多设备切换**：在一个列表里查看哪些主机在线、忙碌或等待审批。浏览器与所选 Host 在同一台电脑时，FE 优先尝试本机直连，失败再走中继。
 - **减少传输**：中继模式默认启用[精简回放](https://agents.benins.cn/harness/#lightweight)，先取对话与工具摘要，按需补齐正文。浏览器支持压缩时，Hub 还会压缩较大的实时事件帧。
@@ -100,7 +102,9 @@ capri.example.com {
 | 反向代理 → Hub | TCP 8787 | HTTP API、配对和 WebSocket，不建议直接公开 |
 | Host → Hub | UDP 8788 | 可选的 QUIC 直连通道，不经过 HTTP 反向代理 |
 
-Host 优先尝试 QUIC，不可用时自动回退 WebSocket。启用 QUIC 需让 Host 能直接访问 UDP 端口，并为 Hub 配置 `QUIC_CERT`、`QUIC_KEY`。使用自签证书时，在 Host 上配置可信的 `HUB_QUIC_PIN`。如果域名经过不转发 UDP 的代理，可在 Host 指定 `HUB_QUIC_HOST`，或设 `HUB_QUIC_DISABLE=1` 固定使用 WebSocket。
+Host 从 v1.0.9 起默认使用 WebSocket。要优先使用 QUIC，请为 Hub 配置 `QUIC_CERT` 和 `QUIC_KEY`，开放 UDP 8788，并在 Host 上设置 `HUB_QUIC=1`。如果之前设置了 `HUB_QUIC_DISABLE=1`，请先移除。QUIC 连接失败时会自动回退到 WebSocket。
+
+使用自签证书时，在 Host 上配置可信的 `HUB_QUIC_PIN`。如果域名经过不转发 UDP 的代理，可在 Host 指定 `HUB_QUIC_HOST`。
 
 ## 账号、分享与数据
 

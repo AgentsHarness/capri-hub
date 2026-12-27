@@ -139,9 +139,7 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8787;
 
-        # WebSocket 必需：/ws/fe 是浏览器事件流，/ws/host 是 QUIC 不通时
-        # host 的回退通道。漏了这四行，host 在 QUIC 也不通的情况下就彻底
-        # 连不上了。
+        # /ws/fe 用于浏览器事件流，/ws/host 是 Host 默认使用的连接通道。
         proxy_http_version 1.1;
         proxy_set_header Upgrade    $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
@@ -163,18 +161,16 @@ server {
 
 那 `127.0.0.1:8787` 从反代容器里是不通的。删掉 compose 里那条 HTTP 端口
 映射，让两个容器共享一个 network，反代直接 `proxy_pass http://capri-hub:8787`。
-QUIC 那条 UDP 映射要保留。
+启用 QUIC 时保留 UDP 端口映射。
 
 ### QUIC 不走反代
 
-host 的主通道是 QUIC，它直接拨 `<hub 地址>:8788/udp`，**绕过反代**。
-所以：
+Host 默认使用 WebSocket。设置 `HUB_QUIC=1` 后，Host 会优先直连 `<hub 地址>:8788/udp`，绕过 HTTP 反代。
 
 - 防火墙/安全组要放行 **UDP 8788**（华为云、阿里云默认只开 TCP）。
 - compose 里那条 `"8788:8788/udp"` 必须公开绑定。
 
-漏了任何一条都不会报错。host 会静默退回 WebSocket，功能照常，只是延迟
-更高 —— 这是本项目最难发现的一类配置问题。想确认走的是哪条通道，看
+QUIC 连接失败时会回退到 WebSocket。想确认走的是哪条通道，看
 host 侧托盘的「连接信息」，或者 hub 日志里的 `host connected (quic)` /
 `(ws)`。
 
@@ -277,7 +273,7 @@ docker compose down && rm -rf data
 | --- | --- |
 | 容器起来就退，日志 `FE_TOKEN is required` | `.env` 里 `FE_TOKEN` 空着，而 `REQUIRE_FE_TOKEN=1`。这是有意的 fail-closed。 |
 | 日志 `QUIC TLS 初始化失败` | 设了 `FE_TOKEN` 但没给证书、也没设 `QUIC_ALLOW_SELF_SIGNED=1`。QUIC 被关掉，host 退回 WS。 |
-| host 连上了但延迟高 | 走了 WS 回退。查 UDP 8788 是否放行。 |
+| 启用 QUIC 后仍走 WS | 检查 Host 是否设了 `HUB_QUIC=1`、是否仍有 `HUB_QUIC_DISABLE=1`，再检查 UDP 8788 和证书。 |
 | 日志 `persist: rename ... permission denied` | `data/` 的属主不是 10001。`sudo chown -R 10001:10001 data`。 |
 | 容器 healthy、日志干净，但 `/api/hosts` 是空的 | 迁移过来的 `hub.json` 还是 root:600，容器读不到，于是当成首次启动。见「为什么 chown 不能省」。 |
 | 重启后所有配对丢失 | `HUB_DATA_DIR` 没生效或没挂卷，状态写进了容器可写层。确认 `docker compose exec capri-hub test -f /data/hub.json`。 |
@@ -302,8 +298,8 @@ curl -H "Authorization: Bearer $FE_TOKEN" http://127.0.0.1:8787/api/hosts | jq
 | `REQUIRE_FE_TOKEN` | — | `1` 时没有 `FE_TOKEN` 就拒绝启动。 |
 | `HUB_DATA_DIR` | `~/.capri-hub` | 状态目录。镜像里设为 `/data`。 |
 | `PORT` | `8787` | HTTP 端口。 |
-| `QUIC_PORT` | `8788` | host 主通道（UDP）。 |
-| `QUIC_ALLOW_SELF_SIGNED` | — | `1` 时允许自签证书跑 QUIC。设了 `FE_TOKEN` 又没有真证书时必须开。 |
+| `QUIC_PORT` | `8788` | 可选的 QUIC 通道（UDP）。 |
+| `QUIC_ALLOW_SELF_SIGNED` | — | `1` 时允许自签证书跑 QUIC。使用自签证书时，在 Host 配置可信的 `HUB_QUIC_PIN`。 |
 | `QUIC_CERT` / `QUIC_KEY` | — | 真证书路径（容器内）。 |
 | `CORS_ORIGINS` | `*` | 生产写成前端真实源。 |
 | `TZ` | `UTC` | 影响日志时间戳和配对码有效期的显示。 |
