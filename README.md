@@ -137,6 +137,21 @@ Hub 的 `FE_TOKEN`、各台 Host 的 `FE_TOKEN` 和配对码用途不同，无�
 
 临时设置 `CAPRI_LOG_LEVEL=debug` 可查看逐条事件的诊断信息，默认级别是 `info`。端口、证书、`CORS_ORIGINS` 和状态迁移见 [Docker 部署指南](docs/DOCKER.md) 与 [环境变量示例](.env.example)。
 
+### 按 Host 排查故障
+
+默认 `info` 级别会记录中继结果、异常事件和连接变化。把下面的设备 ID 换成目标 Host，按部署方式选择一条命令。systemd 示例使用服务名 `acp-hub`。
+
+```bash
+journalctl -u acp-hub --since '30 minutes ago' -o cat | grep -F 'host=windows-pc ' | grep -E 'outcome=([a-z_]+_(error|timeout)|cancelled|invalid_response|warning|detached)'
+docker compose logs --since 30m capri-hub | grep -F 'host=windows-pc ' | grep -E 'outcome=([a-z_]+_(error|timeout)|cancelled|invalid_response|warning|detached)'
+```
+
+- `[relay]` 的 `host_error` 包括 HTTP 200 返回的 `ok:false`。先看 `path`、`code` 和 `error`，再用同一组 `req`、`boot` 和 `host` 查请求开始和结束。创建会话时还会提取请求指定的运行时、模型、推理强度和权限。
+- `relay_error` 和 `cancelled` 可按 `stage` 区分校验、设备查找、探活、派发、确认和等待响应。结合 `[host-link]` 的 `epoch`、通道、断开原因和确认序号排查重连。设备状态取自请求开始时的快照。
+- 首条消息受理后仍可能失败。用 `prompt_ref` 或 `session_ref` 搜索 `[relay]` 和 `[host-event]`，按 `epoch` 和 `seq` 定位事件。同一回合可能同时上报错误和结束事件。
+
+诊断范围是经 Hub 中继的请求和 Host 上报的事件。会话及消息标识使用摘要。错误文本会遮盖常见凭据、URL 和本地路径，并限制长度。超过 64 KiB 的响应只记 HTTP 层结果和 `inspection=size_limit`。日志由 systemd 或容器日志驱动保留。
+
 ## 从源码构建
 
 使用 Go 1.26.2 或更高版本。在仓库根目录执行：

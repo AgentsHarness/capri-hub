@@ -248,13 +248,15 @@ func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage, next *wire.Rec
 		h.mu.Unlock()
 		return wire.CloseSuperseded
 	}
-	hostName := hs.info.HostName
+	info := hs.info
+	hostName := info.HostName
 	h.mu.Unlock()
 
 	idJSON, _ := json.Marshal(s.hostID)
 	nameJSON, _ := json.Marshal(hostName)
 	events := make([]Event, 0, len(raws))
-	for _, raw := range raws {
+	var diagnostics []int
+	for i, raw := range raws {
 		var meta rawEventMeta
 		if err := json.Unmarshal(raw, &meta); err != nil {
 			return wire.CloseUnreadable
@@ -277,12 +279,20 @@ func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage, next *wire.Rec
 		case "completed", "failed":
 			ev[terminalToolUpdateKey] = true
 		}
+		switch meta.Type {
+		case "error", "auto_compact_failed", "turn_completed", "done", "prompt_complete":
+			diagnostics = append(diagnostics, i)
+		case "tool_call_update":
+			if meta.ToolCallUpdate.Status == "failed" {
+				diagnostics = append(diagnostics, i)
+			}
+		}
 		events = append(events, ev)
 	}
 
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.hosts[s.hostID] != hs || hs.session != s {
+		h.mu.Unlock()
 		return wire.CloseSuperseded
 	}
 	hs.mu.Lock()
@@ -300,6 +310,13 @@ func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage, next *wire.Rec
 	s.proto.up = next
 	hs.upAcked.Store(next.Acked())
 	s.proto.mu.Unlock()
+	h.mu.Unlock()
+
+	// Only committed events count. Never format messages or write logs
+	// under the registry lock shared by every Host.
+	for _, i := range diagnostics {
+		s.logEventFailure(info, events[i], raws[i])
+	}
 	return 0
 }
 

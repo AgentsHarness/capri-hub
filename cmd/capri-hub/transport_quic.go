@@ -241,6 +241,8 @@ func (t *quicTransport) SetWriteTimeout(d time.Duration) {
 	}
 }
 
+func (*quicTransport) Kind() string { return "quic" }
+
 func (t *quicTransport) SetMaxFrame(n int) {
 	if n > 0 {
 		t.maxFrameVal.Store(int64(n))

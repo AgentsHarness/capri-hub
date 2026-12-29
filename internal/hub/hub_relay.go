@@ -65,23 +65,12 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	reqID := fmt.Sprintf("%d", h.nextReq.Add(1))
 	h.relayStats.begin()
 	logPath, _, _ := strings.Cut(path, "?")
-	log.Printf("[relay] req=%s boot=%d host=%s begin method=%s path=%s body=%dB", reqID, h.hubBoot, hostID, method, logPath, len(body))
+	trace := relayLog{host: logValue(hostID), method: logValue(method), path: logValue(logPath), stage: "validate"}
+	log.Printf("[relay] req=%s boot=%d host=%s begin method=%s path=%s body=%dB", reqID, h.hubBoot, trace.host, trace.method, trace.path, len(body))
 	defer func() {
-		status := resp.Status
-		if err != nil {
-			var relayErr *RelayError
-			if errors.As(err, &relayErr) {
-				status = relayErr.Status
-			} else {
-				status = 500
-			}
-		}
-		if status <= 0 {
-			status = 200
-		}
 		duration := time.Since(start)
-		log.Printf("[relay] req=%s boot=%d host=%s end status=%d bytes=%d duration_ms=%d err=%v", reqID, h.hubBoot, hostID, status, len(resp.Body), duration.Milliseconds(), err)
 		h.relayStats.end(duration, err)
+		trace.end(h.hubBoot, reqID, body, resp, err, duration)
 	}()
 
 	// A scope without a key would key the host's store by the empty string,
@@ -98,12 +87,16 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 		return RelayResponse{}, &RelayError{Status: 400, Message: "invalid_idempotency_scope"}
 	}
 
+	trace.stage = "lookup"
 	h.mu.Lock()
 	hs := h.hosts[hostID]
 	if hs == nil {
 		h.mu.Unlock()
 		return RelayResponse{}, &RelayError{Status: 404, Message: ErrHostUnknown.Error()}
 	}
+	trace.info = hs.info
+	trace.epoch = hs.epoch.Load()
+	trace.inflight = len(h.pending[hostID])
 	sess := hs.session
 	if sess == nil {
 		h.mu.Unlock()
@@ -127,7 +120,12 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	quiet := !sess.healthy(relayHealthWindow)
 	checkReadAck := quiet && opts.IdemKey == "" && switchRead(method, path)
 	if quiet && !checkReadAck {
-		if err := sess.probe(ctx, relayProbeTimeout); err != nil {
+		trace.stage = "probe"
+		probeStart := time.Now()
+		probeErr := sess.probe(ctx, relayProbeTimeout)
+		trace.probeTime = time.Since(probeStart)
+		if probeErr != nil {
+			trace.cause = probeErr
 			if ctx.Err() != nil {
 				return RelayResponse{}, &RelayError{Status: 499, Message: "客户端已取消"}
 			}
@@ -137,6 +135,7 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 
 	// The probe may have taken a while: re-check that the same session is
 	// still attached and that the pending table still has room.
+	trace.stage = "dispatch"
 	h.mu.Lock()
 	hs = h.hosts[hostID]
 	if hs == nil {
@@ -159,6 +158,7 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	// respect to handover, cancellation and response processing.
 	seq, err := sess.dispatch(reqID, method, path, body, opts)
 	if err != nil {
+		trace.cause = err
 		h.mu.Unlock()
 		return RelayResponse{}, &RelayError{Status: 503, Code: "not_delivered", Message: fmt.Sprintf("host %s 已断开", hostID)}
 	}
@@ -173,6 +173,7 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 	h.pending[hostID][reqID] = pr
 	h.mu.Unlock()
 
+	trace.stage = "wait"
 	timer := time.NewTimer(RelayTimeout)
 	defer timer.Stop()
 	var ackDeadline <-chan time.Time
@@ -206,6 +207,7 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 			if h.pending[hostID][reqID] == pr && !pr.received && sess.proto.downAcked() < seq {
 				h.dropPendingLocked(hostID, reqID)
 				h.mu.Unlock()
+				trace.stage = "ack"
 				return RelayResponse{}, &RelayError{Status: 503, Code: "unknown", Message: "host 正在重连"}
 			}
 			h.mu.Unlock()

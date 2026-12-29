@@ -23,6 +23,7 @@ import (
 // the last time the transport read anything from the peer; it never covers
 // writes, so a blackhole is not hidden by our own heartbeats.
 type Transport interface {
+	Kind() string
 	Send([]byte) error
 	SendFragment([]byte) error
 	Recv() ([]byte, error)
@@ -271,7 +272,7 @@ func (h *Hub) serveHost(expected string, t Transport) wire.CloseReason {
 			h.broadcast(hostsChanged())
 		}
 		h.mu.Unlock()
-		log.Printf("[capri-hub] host %s: session API v%d requires v%d or newer", hostID, hello.Caps.CapabilityVersion, capri.CapabilityVersion)
+		log.Printf("[host-link] boot=%d host=%s transport=%s outcome=protocol_error api=%d required_api=%d", h.hubBoot, logValue(hostID), t.Kind(), hello.Caps.CapabilityVersion, capri.CapabilityVersion)
 		return wire.CloseProtocol
 	}
 	deflate := hello.Caps.Deflate
@@ -309,10 +310,13 @@ func (h *Hub) serveHost(expected string, t Transport) wire.CloseReason {
 		s.finish(wire.CloseProtocol)
 		return wire.CloseProtocol
 	}
-	log.Printf("[capri-hub] host %s attached (epoch %d, audience gen %d)", hostID, hello.Epoch, ack.Audience.Gen)
+	started := time.Now()
+	log.Printf("[host-link] boot=%d host=%s transport=%s epoch=%d outcome=attached api=%d deflate=%t audience_gen=%d ack_up=%d ack_down=%d",
+		h.hubBoot, logValue(hostID), t.Kind(), hello.Epoch, hello.Caps.CapabilityVersion, deflate, ack.Audience.Gen, ack.AckUp, ack.AckDown)
 	reason = s.run(reader, ackPayload)
 	s.finish(reason)
-	log.Printf("[capri-hub] host %s detached (epoch %d, %s)", hostID, hello.Epoch, reason)
+	log.Printf("[host-link] boot=%d host=%s transport=%s epoch=%d outcome=detached reason=%s duration_ms=%d ack_up=%d ack_down=%d",
+		h.hubBoot, logValue(hostID), t.Kind(), hello.Epoch, reason, time.Since(started).Milliseconds(), s.lastAckSent, s.lastDownAck)
 	return reason
 }
 
@@ -420,7 +424,7 @@ func (s *session) run(reader <-chan readResult, helloAck []byte) wire.CloseReaso
 			// round-trip before the session is declared dead.
 			if s.probePending {
 				if !now.Before(s.probeDeadline) {
-					log.Printf("[capri-hub] host %s: no probe ack for %s, closing session", s.hostID, probeTimeout)
+					log.Printf("[host-link] boot=%d host=%s epoch=%d outcome=probe_timeout timeout_ms=%d", s.h.hubBoot, logValue(s.hostID), s.epoch, probeTimeout.Milliseconds())
 					return wire.CloseLiveness
 				}
 			} else if !now.Before(lastRecv.Add(probeAfter)) {
@@ -440,6 +444,7 @@ func (s *session) run(reader <-chan readResult, helloAck []byte) wire.CloseReaso
 			// Both transports order requests on one reliable stream. If a
 			// complete write remains unacknowledged, resume on a fresh link.
 			if !ackDeadline.IsZero() && !now.Before(ackDeadline) {
+				log.Printf("[host-link] boot=%d host=%s epoch=%d outcome=ack_timeout ack_down=%d timeout_ms=%d", s.h.hubBoot, logValue(s.hostID), s.epoch, s.lastDownAck, ackTimeout.Milliseconds())
 				return wire.CloseLiveness
 			}
 			frameClock := lastRecv
@@ -447,7 +452,7 @@ func (s *session) run(reader <-chan readResult, helloAck []byte) wire.CloseReaso
 				frameClock = a
 			}
 			if now.Sub(frameClock) >= idle {
-				log.Printf("[capri-hub] host %s: no frame for %s, closing session", s.hostID, idle)
+				log.Printf("[host-link] boot=%d host=%s epoch=%d outcome=idle_timeout timeout_ms=%d", s.h.hubBoot, logValue(s.hostID), s.epoch, idle.Milliseconds())
 				return wire.CloseLiveness
 			}
 		}

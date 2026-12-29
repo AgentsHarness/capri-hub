@@ -122,6 +122,8 @@ func (t *wsTransport) SetWriteTimeout(d time.Duration) {
 	}
 }
 
+func (*wsTransport) Kind() string { return "ws" }
+
 func (t *wsTransport) SetMaxFrame(n int) {
 	if n > 0 {
 		t.maxFrameVal.Store(int64(n))

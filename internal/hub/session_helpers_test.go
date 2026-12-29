@@ -140,6 +140,8 @@ func (f *fakeTransport) SetKeepalive(d time.Duration) { f.keepalive = d }
 
 func (f *fakeTransport) SetWriteTimeout(d time.Duration) { f.writeTimeout = d }
 
+func (*fakeTransport) Kind() string { return "fake" }
+
 func (f *fakeTransport) SetMaxFrame(n int) { f.maxFrame = n }
 
 // hangup makes Recv fail the way a peer disconnect does.
