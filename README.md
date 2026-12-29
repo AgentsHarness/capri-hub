@@ -32,7 +32,7 @@ Capri FE ── HTTPS / WSS ──► Capri Hub ◄── WSS 或可选的 QUIC 
 
 箭头表示连接由谁发起。每台 [Host](https://github.com/AgentsHarness/capri-host) 主动连出，路由器无需给工作电脑做端口映射。连接建立后，浏览器可以双向收发任务、输出和审批请求。
 
-v1.0.9 使用会话协议 v13，Host 与 Hub 之间沿用 wire v3。从 v1.0.8 升级时，请同步更新 Hub、各台 Host 和独立部署的 FE，然后刷新浏览器。
+v1.0.10 使用会话协议 v14，Host 与 Hub 之间沿用 wire v3。从 v1.0.9 升级时，请同步更新 Hub、各台 Host 和独立部署的 FE，然后刷新浏览器。
 
 - **多设备切换**：在一个列表里查看哪些主机在线、忙碌或等待审批。浏览器与所选 Host 在同一台电脑时，FE 优先尝试本机直连，失败再走中继。
 - **减少传输**：中继模式默认启用[精简回放](https://agents.benins.cn/harness/#lightweight)，先取对话与工具摘要，按需补齐正文。浏览器支持压缩时，Hub 还会压缩较大的实时事件帧。
@@ -55,11 +55,11 @@ openssl rand -hex 32
 
 把生成的随机值填入 `.env` 的 `FE_TOKEN`，作为管理员的登录令牌。保持 `REQUIRE_FE_TOKEN=1`。不要把 `.env` 提交到仓库。只需要 WebSocket 时，可先将 `QUIC_ALLOW_SELF_SIGNED` 设为 `0`，不配置 QUIC 证书。
 
-Compose 默认使用 GHCR 上的私有镜像。有读取权限时先运行 `docker login ghcr.io`。也可以在刚克隆的仓库中用公开源码构建 v1.0.9，将镜像标记为 Compose 使用的本地名称：
+Compose 默认使用 GHCR 上的私有镜像。有读取权限时先运行 `docker login ghcr.io`。也可以在刚克隆的仓库中用公开源码构建 v1.0.10，将镜像标记为 Compose 使用的本地名称：
 
 ```bash
-git switch --detach v1.0.9
-docker build --build-arg VERSION=1.0.9 -t ghcr.io/agentsharness/capri-hub:latest .
+git switch --detach v1.0.10
+docker build --build-arg VERSION=1.0.10 -t ghcr.io/agentsharness/capri-hub:latest .
 ```
 
 ```bash

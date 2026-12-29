@@ -5,7 +5,7 @@ hub 是纯 Go、无 cgo、不内嵌前端，所以镜像就是一个静态二进
 
 ```
 ghcr.io/agentsharness/capri-hub:latest     # 跟随最新 tag
-ghcr.io/agentsharness/capri-hub:1.0.9      # 具体版本
+ghcr.io/agentsharness/capri-hub:1.0.10     # 具体版本
 ghcr.io/agentsharness/capri-hub:sha-abc1234
 ```
 
