@@ -21,6 +21,7 @@ const (
 	PromptPath        = "/api/prompt"
 	PromptStatusPath  = "/api/prompt/status"
 	CancelPath        = "/api/cancel"
+	RecoverStallPath  = "/api/session/recover-stall"
 	QueuePath         = "/api/queue/status"
 	RespondPath       = "/api/client-response"
 	SetModelPath      = "/api/set-model"
@@ -71,6 +72,11 @@ type ReportRequest struct {
 	Cwd       string `json:"cwd,omitempty"`
 	From      int64  `json:"from,omitempty"`
 	To        int64  `json:"to,omitempty"`
+}
+
+type RecoverStallRequest struct {
+	SessionID string `json:"sessionId"`
+	StallID   string `json:"stallId"`
 }
 
 type CancelRequest struct {

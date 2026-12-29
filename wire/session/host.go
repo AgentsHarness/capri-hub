@@ -137,6 +137,7 @@ type SessionState struct {
 	Title      string `json:"title,omitempty"`
 	UpdatedAt  string `json:"updatedAt,omitempty"`
 	Busy       bool   `json:"busy"`
+	StallID    string `json:"stallId,omitempty"`
 	Compacting bool   `json:"compacting,omitempty"` // Manual operation, independent of prompt turns.
 	// AwaitingInput: a permission / x.ai question is pending for this session.
 	AwaitingInput   bool          `json:"awaitingInput"`
