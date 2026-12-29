@@ -16,6 +16,7 @@ const (
 	ResumePath        = "/api/session-resume"
 	StatePath         = "/api/session-state"
 	UpdatesPath       = "/api/session-updates"
+	SessionPlanPath   = "/api/session/plan"
 	RenamePath        = "/api/session-rename"
 	ClosePath         = "/api/session-close"
 	PromptPath        = "/api/prompt"
@@ -47,6 +48,15 @@ type LoadRequest struct {
 type RenameRequest struct {
 	SessionID string `json:"sessionId"`
 	Title     string `json:"title"`
+}
+
+type SessionPlanRequest struct {
+	Target
+}
+
+type SessionPlanResponse struct {
+	OK      bool   `json:"ok"`
+	Content string `json:"content"`
 }
 
 type UpdatesRequest struct {

@@ -86,8 +86,8 @@ func writeEventsFrame(evs []hub.Event, compress bool, writeFrame func([]byte, bo
 //     the FE can retarget mid-session with a {"type":"subscribe"} frame.
 //     Absent/empty keeps the pre-filter behaviour of every host's stream.
 //   - events frames are flate-compressed binary when the client asks (?c=1).
-//   - auth: prefer short-lived ?ticket= (from POST /api/ws-ticket); still
-//     accepts Bearer / X-Access-Token / ?token= for the long-lived FE_TOKEN.
+//   - auth: short-lived ?ticket= (from POST /api/ws-ticket) or Bearer /
+//     X-Access-Token headers (never ?token=).
 func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ident, ok := auth.identifyWithLimit(r)

@@ -10,17 +10,17 @@ import (
 
 func TestFETicketSingleUse(t *testing.T) {
 	s := newFETicketStore()
-	ticket, exp := s.issue("")
+	ticket, exp := s.issueIdentity(identity{Role: "admin"})
 	if ticket == "" || !exp.After(time.Now()) {
 		t.Fatalf("bad ticket %q exp %v", ticket, exp)
 	}
-	if _, ok := s.consume(ticket); !ok {
+	if _, ok := s.consumeIdentity(ticket); !ok {
 		t.Fatal("first consume should succeed")
 	}
-	if _, ok := s.consume(ticket); ok {
+	if _, ok := s.consumeIdentity(ticket); ok {
 		t.Fatal("second consume must fail (single-use)")
 	}
-	if _, ok := s.consume("nope"); ok {
+	if _, ok := s.consumeIdentity("nope"); ok {
 		t.Fatal("unknown ticket must fail")
 	}
 }
@@ -36,7 +36,7 @@ func TestFEAuthTicketAndLegacyToken(t *testing.T) {
 	}
 
 	// Ticket
-	ticket, _ := tickets.issue("")
+	ticket, _ := tickets.issueIdentity(identity{Role: "admin"})
 	r = httptest.NewRequest(http.MethodGet, "/ws/fe?ticket="+ticket, nil)
 	if !auth.check(r) {
 		t.Fatal("valid ticket must allow")

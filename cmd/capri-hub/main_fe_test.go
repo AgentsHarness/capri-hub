@@ -26,7 +26,7 @@ func TestCompressedFEAndGapPullAgree(t *testing.T) {
 	const hostID = "host-\"&1"
 	host := dialPairedHost(t, ctx, srv, h, hostID, "Host <one>")
 	defer host.Close(websocket.StatusNormalClosure, "")
-	ticket, _ := tickets.issue("")
+	ticket, _ := tickets.issueIdentity(identity{Role: "admin"})
 	fe, _, err := websocket.Dial(ctx, strings.Replace(srv.URL, "http", "ws", 1)+"/ws/fe?c=1&ticket="+ticket, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestIntegrationFeWSHostFilter(t *testing.T) {
 	h2 := dialPairedHost(t, ctx, srv, h, "h2", "H2")
 	defer h2.Close(websocket.StatusNormalClosure, "")
 
-	ticket, _ := tickets.issue("")
+	ticket, _ := tickets.issueIdentity(identity{Role: "admin"})
 	fe, _, err := websocket.Dial(ctx,
 		strings.Replace(srv.URL, "http", "ws", 1)+"/ws/fe?ticket="+ticket+"&host=h1", nil)
 	if err != nil {
@@ -177,7 +177,7 @@ func TestIntegrationFESubscriberCount(t *testing.T) {
 
 	dialFE := func() (*websocket.Conn, chan map[string]any) {
 		t.Helper()
-		ticket, _ := tickets.issue("")
+		ticket, _ := tickets.issueIdentity(identity{Role: "admin"})
 		conn, _, err := websocket.Dial(ctx,
 			strings.Replace(srv.URL, "http", "ws", 1)+"/ws/fe?ticket="+ticket, nil)
 		if err != nil {

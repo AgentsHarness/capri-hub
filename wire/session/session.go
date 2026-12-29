@@ -95,39 +95,6 @@ type Tokens struct {
 	CacheHitRate        float64 `json:"cacheHitRate"`
 }
 
-// Details is the common subset of session/info. Richer agents can extend
-// the context with per-category counts and compaction thresholds.
-type Details struct {
-	SessionID       string         `json:"sessionId"`
-	RuntimeID       string         `json:"runtimeId"`
-	Cwd             string         `json:"cwd"`
-	Model           string         `json:"model,omitempty"`
-	ReasoningEffort string         `json:"reasoningEffort,omitempty"`
-	APIBackend      string         `json:"apiBackend,omitempty"`
-	ConversationID  string         `json:"conversationId,omitempty"`
-	Turns           int64          `json:"turns"`
-	Context         *ContextDetail `json:"context,omitempty"`
-}
-
-type ContextCategory struct {
-	Label  string `json:"label"`
-	Tokens int64  `json:"tokens"`
-	Detail string `json:"detail,omitempty"`
-}
-
-type ContextDetail struct {
-	Used                        *int64            `json:"used"`
-	Total                       int64             `json:"total"`
-	FreeTokens                  *int64            `json:"freeTokens,omitempty"`
-	UsagePct                    *float64          `json:"usagePct,omitempty"`
-	TurnCount                   int64             `json:"turnCount"`
-	ToolCallCount               int64             `json:"toolCallCount"`
-	MessageCount                *int64            `json:"messageCount,omitempty"`
-	CompactionCount             *int64            `json:"compactionCount,omitempty"`
-	AutoCompactThresholdPercent *float64          `json:"autoCompactThresholdPercent,omitempty"`
-	UsageCategories             []ContextCategory `json:"usageCategories,omitempty"`
-}
-
 // Usage is cumulative. One USD equals 10^10 ticks. Absent costs are unknown.
 type Usage struct {
 	CostIsPartial bool `json:"costIsPartial,omitempty"`
@@ -136,5 +103,6 @@ type Usage struct {
 	CostUSDTicks      *int64           `json:"costUsdTicks,omitempty"`
 	CostEstimated     bool             `json:"costEstimated,omitempty"`
 	UsageIsIncomplete bool             `json:"usageIsIncomplete,omitempty"`
+	ReasoningOmitted  bool             `json:"reasoningOmitted,omitempty"`
 	ModelUsage        map[string]Usage `json:"modelUsage,omitempty"`
 }

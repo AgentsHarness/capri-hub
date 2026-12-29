@@ -26,14 +26,6 @@ func (h *Hub) loadPrefs() {
 	}
 	h.prefs = sanitizePrefs(raw.BrowserPrefs)
 	h.prefsVersion = raw.Version
-	// A prefs.json written before entries existed carries only the
-	// snapshot: materialize it so the merged state has a starting point.
-	// Stamped with the load time — any later real write (including a
-	// deletion) is newer and wins, and a stale offline client stamped at 0
-	// cannot overwrite it.
-	if len(h.prefs.Entries) == 0 {
-		h.prefs.Entries = entriesFromSnapshot(h.prefs, time.Now().UnixMilli())
-	}
 	prunePrefsTombstones(h.prefs.Entries, time.Now())
 }
 

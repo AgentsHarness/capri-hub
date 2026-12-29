@@ -6,7 +6,7 @@
 //	  - Host 出站连接（GET /ws/host 或 QUIC UDP）：v3 会话协议，下行 request/audience，上行 events/respond/hb。
 //	  - 浏览器 WebSocket（GET /ws/fe）：聚合 live 事件；/api/* 按 ?host= 中转给对应 Host。
 //	  - 可选 FE_TOKEN：部署时设置后，浏览器侧接口必须带同一 token（Bearer / 头）。
-//	    WebSocket 优先用短期 ?ticket=（POST /api/ws-ticket）；仍兼容 ?token=。
+//	    WebSocket 使用短期 ?ticket=（POST /api/ws-ticket）鉴权。
 //	  - 多用户：users.json 保存用户 token 的 SHA-256 哈希；用户用自己的 token
 //	    登录后只看到自己配对的 host。admin 创建用户、重置 token、删除用户。
 //	  - 可靠性：事件带 seq（host 分配，会话按事件推进水位），hub 缓冲每 host

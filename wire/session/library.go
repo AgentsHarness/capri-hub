@@ -1,3 +1,4 @@
+//capri:module library
 package session
 
 const (
@@ -12,7 +13,6 @@ const (
 //capri:capability
 const (
 	NativeHistorySearch = "nativeHistorySearch"
-	HistorySummaryOnly  = "historySummaryOnly"
 	NativeArchive       = "nativeArchive"
 	NativeDelete        = "nativeDelete"
 	NativeDirectDelete  = "nativeDirectDelete"
@@ -43,8 +43,15 @@ type NativeSessionHit struct {
 	Snippet   string `json:"snippet,omitempty"`
 }
 
+type NativeSearchResponse struct {
+	OK            bool               `json:"ok"`
+	Result        []NativeSessionHit `json:"result"`
+	Bootstrapping bool               `json:"bootstrapping,omitempty"`
+}
+
 type ArchiveChange struct {
-	Target
+	SessionID string        `json:"sessionId"`
+	Cwd       string        `json:"cwd,omitempty"`
 	RuntimeID string        `json:"runtimeId"`
 	Action    ArchiveAction `json:"action"`
 }

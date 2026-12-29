@@ -23,9 +23,9 @@ import (
 var guestSessionPaths = map[string]struct{ withCwd bool }{
 	capri.UpdatesPath:    {withCwd: true},
 	capri.ActivityPath:   {withCwd: true},
-	capri.StatsPath:      {withCwd: true},
-	capri.GrokPlanPath:   {withCwd: true},
-	capri.InfoPath:       {withCwd: true},
+	capri.StatsPath:       {withCwd: true},
+	capri.SessionPlanPath: {withCwd: true},
+	capri.InfoPath:        {withCwd: true},
 	capri.GitInfoPath:    {withCwd: true},
 	capri.TaskOutputPath: {withCwd: true},
 	capri.DetailsPath:    {},

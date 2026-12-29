@@ -45,11 +45,6 @@ const (
 	// delete and later pushes its stale copy); past that the tombstone is
 	// dead weight and can be dropped.
 	prefsTombstoneHorizon = 60 * 24 * time.Hour
-
-	// prefsLegacySite labels entries the hub had to invent while migrating a
-	// prefs.json written before entries existed. Such an entry always loses a
-	// tie against a real client.
-	prefsLegacySite = "hub-legacy"
 )
 
 // PrefsEntry is one item's last-write-wins record.
@@ -136,36 +131,6 @@ func applyPrefsProjection(p *BrowserPrefs) {
 	p.PinnedSessions = se
 	p.Todos = todos
 	p.FePrefs = fe
-}
-
-// entriesFromSnapshot materializes a snapshot-only prefs.json (written before
-// entries existed) into entries stamped at `at`. This is a one-time on-disk
-// migration, not a wire path.
-func entriesFromSnapshot(p BrowserPrefs, at int64) PrefsEntries {
-	out := PrefsEntries{}
-	stamp := func(key, val string) { out[key] = PrefsEntry{V: val, At: at, Site: prefsLegacySite} }
-	for _, cwd := range p.PinnedWorkspaces {
-		stamp(prefsKeyWorkspacePrefix+cwd, "1")
-	}
-	for _, id := range p.PinnedSessions {
-		stamp(prefsKeySessionPrefix+id, "1")
-	}
-	for id, status := range p.Todos {
-		stamp(prefsKeyTodoPrefix+id, status)
-	}
-	for field, val := range p.FePrefs {
-		if b, ok := val.(bool); ok {
-			stamp(prefsKeyFePrefix+field, boolEntryValue(b))
-		}
-	}
-	return out
-}
-
-func boolEntryValue(b bool) string {
-	if b {
-		return "true"
-	}
-	return "false"
 }
 
 // samePrefsEntries reports two entry sets holding exactly the same records.

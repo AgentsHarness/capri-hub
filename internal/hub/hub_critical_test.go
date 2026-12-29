@@ -23,12 +23,12 @@ func waitFor(t *testing.T, cond func() bool, d time.Duration) {
 // TestCriticalEventTypesCoverFETurnTerminals: the hub's never-drop set must
 // match what the FE treats as a turn terminal / pending transition
 // (capri-fe store/chat/turnLifecycle.ts TURN_TERMINAL_TYPES + turnEnd.ts).
-// A gap here is silent: a dropped "cancelled"/"prompt_complete" leaves the
+// A gap here is silent: a dropped "cancelled"/"turn_completed" leaves the
 // composer on "Responding…" forever, and a dropped session "error" hides
 // the failure, because no later event of that turn can reveal the hole.
 func TestCriticalEventTypesCoverFETurnTerminals(t *testing.T) {
 	for _, typ := range []string{
-		"done", "turn_completed", "cancelled", "prompt_complete",
+		"done", "turn_completed", "cancelled",
 		"error", "client_request", "client_request_resolved",
 	} {
 		if !criticalEvent(Event{"type": typ}) {

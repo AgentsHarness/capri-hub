@@ -165,7 +165,7 @@ func newGuestFixture(t *testing.T) *guestFixture {
 // fixture's guest token (the WS gate no longer accepts ?token=).
 func (f *guestFixture) guestWSURL(t *testing.T, host string) string {
 	t.Helper()
-	ticket, _ := f.tickets.issue(f.guest.ID)
+	ticket, _ := f.tickets.issueIdentity(identity{Role: "guest", TokenID: f.guest.ID})
 	u := strings.Replace(f.srv.URL, "http", "ws", 1) + "/ws/fe?ticket=" + ticket
 	if host != "" {
 		u += "&host=" + host

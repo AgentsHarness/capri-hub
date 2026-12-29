@@ -25,7 +25,6 @@ const (
 	GrokTerminalManage  = "grok.terminal.manage"
 	HostGoal            = "host.goal"
 	HostGoalManage      = "host.goal.manage"
-	GrokHistorySearch   = "grok.historySearch"
 	GrokMode            = "grok.mode"
 	GrokBtw             = "grok.btw"
 	GrokRecap           = "grok.recap"
@@ -33,7 +32,6 @@ const (
 	GrokMedia           = "grok.media"
 	GrokLoop            = "grok.loop"
 	GrokRestart         = "grok.restart"
-	GrokPlan            = "grok.plan"
 )
 
 // NativeExtensionAllowed requires both an action and its declared dependency.

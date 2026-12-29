@@ -280,7 +280,7 @@ func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage, next *wire.Rec
 			ev[terminalToolUpdateKey] = true
 		}
 		switch meta.Type {
-		case "error", "auto_compact_failed", "turn_completed", "done", "prompt_complete":
+		case "error", "auto_compact_failed", "turn_completed", "done":
 			diagnostics = append(diagnostics, i)
 		case "tool_call_update":
 			if meta.ToolCallUpdate.Status == "failed" {

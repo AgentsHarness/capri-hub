@@ -127,7 +127,7 @@ func TestSubscriberSessionIsBookkeepingOnly(t *testing.T) {
 	defer unsub()
 
 	h.SetSubscriberSession(ch, "s-not-whitelisted")
-	h.Broadcast(Event{"type": "prompt_complete", "hostId": "h1", "sessionId": "s-not-whitelisted"})
+	h.Broadcast(Event{"type": "turn_completed", "hostId": "h1", "sessionId": "s-not-whitelisted"})
 	select {
 	case ev := <-ch:
 		t.Fatalf("guest received an event for an out-of-scope session: %v", ev)

@@ -474,16 +474,6 @@ func (s *feTicketStore) StartCleanup(ctx context.Context) {
 	}()
 }
 
-// issue mints a legacy guest ticket. Empty guestID means admin; non-empty
-// means a guest record. identity-based callers use issueIdentity.
-func (s *feTicketStore) issue(guestID string) (ticket string, expires time.Time) {
-	role := "admin"
-	if guestID != "" {
-		role = "guest"
-	}
-	return s.issueTicket(feTicket{role: role, guestID: guestID})
-}
-
 // issueIdentity mints a ticket for any authenticated identity.
 func (s *feTicketStore) issueIdentity(id identity) (ticket string, expires time.Time) {
 	return s.issueTicket(feTicket{role: id.Role, userID: id.UserID, guestID: id.TokenID})
@@ -499,16 +489,6 @@ func (s *feTicketStore) issueTicket(rec feTicket) (ticket string, expires time.T
 	s.tickets[ticket] = rec
 	s.mu.Unlock()
 	return ticket, expires
-}
-
-// consume validates and burns a legacy ticket, returning the guest id (empty
-// for admin).
-func (s *feTicketStore) consume(ticket string) (guestID string, ok bool) {
-	rec, ok := s.consumeIdentity(ticket)
-	if !ok {
-		return "", false
-	}
-	return rec.guestID, true
 }
 
 // consumeIdentity validates and burns a ticket, returning its full identity

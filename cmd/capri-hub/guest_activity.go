@@ -21,7 +21,8 @@ func guestActivityCatalog(runtimes []capri.RuntimeInfo, runtimeID string) []capr
 		}
 		allowed := map[string]bool{}
 		for _, key := range []string{capri.TaskList, capri.SubagentList, capri.TaskProbe, capri.TaskOutput,
-			capri.SessionInfo, capri.SessionStats, capri.SessionUsage, capri.ContextUsageCap} {
+			capri.LiveTaskCensus, capri.TaskOutputLiveOnly, capri.SubagentReuse,
+			capri.SessionInfo, capri.SessionPlan, capri.SessionStats, capri.SessionUsage, capri.ContextUsageCap} {
 			if value, ok := info.Capabilities[key]; ok {
 				allowed[key] = value
 			}

@@ -36,12 +36,13 @@ type AgentPresetOption struct {
 }
 
 type RuntimeModes struct {
-	Deferred     bool                `json:"deferred,omitempty"`
-	Permission   string              `json:"permission"`
-	Options      []ModeOption        `json:"options"`
-	Plan         *bool               `json:"plan,omitempty"`
-	AgentPreset  string              `json:"agentPreset,omitempty"`
-	AgentPresets []AgentPresetOption `json:"agentPresets,omitempty"`
+	Deferred       bool                `json:"deferred,omitempty"`
+	Permission     string              `json:"permission"`
+	Options        []ModeOption        `json:"options"`
+	Plan           *bool               `json:"plan,omitempty"`
+	PlanDuringTurn bool                `json:"planDuringTurn,omitempty"`
+	AgentPreset    string              `json:"agentPreset,omitempty"`
+	AgentPresets   []AgentPresetOption `json:"agentPresets,omitempty"`
 }
 
 type ModePatch struct {

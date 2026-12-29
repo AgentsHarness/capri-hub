@@ -87,6 +87,25 @@ func TestGuestChildAfterRestartAndScopedCatalog(t *testing.T) {
 	}
 }
 
+func TestGuestActivityPreservesReadTraits(t *testing.T) {
+	info := capri.RuntimeInfo{ID: "worker", Available: true, CapabilityVersion: capri.CapabilityVersion,
+		Capabilities: map[string]bool{
+			capri.TaskList: true, capri.TaskOutput: true, capri.SubagentList: true, capri.SessionPlan: true,
+			capri.LiveTaskCensus: true, capri.TaskOutputLiveOnly: true, capri.SubagentReuse: true,
+			capri.SubagentCancel: true, capri.SubagentMessage: true, capri.TaskKill: true,
+		}}
+	out := guestActivityCatalog([]capri.RuntimeInfo{info}, info.ID)
+	if len(out) != 1 || len(out[0].Capabilities) != 7 {
+		t.Fatal(out)
+	}
+	for _, key := range []string{capri.TaskList, capri.TaskOutput, capri.SubagentList, capri.SessionPlan,
+		capri.LiveTaskCensus, capri.TaskOutputLiveOnly, capri.SubagentReuse} {
+		if !out[0].Capabilities[key] {
+			t.Errorf("guest lost %s", key)
+		}
+	}
+}
+
 func TestGuestIgnoresPrivateAndUnknownExtensions(t *testing.T) {
 	var raw capri.HostSnapshot
 	if err := json.Unmarshal([]byte(`{"runtimes":[{"id":"sample","available":true,"capabilityVersion":12,"capabilities":{"taskList":true,"grokExtensions":true,"grok.memory":true,"host.goal.manage":true,"future.action":true}}]}`), &raw); err != nil {

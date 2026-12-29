@@ -15,10 +15,13 @@ const (
 	SubagentList       = "subagentList"
 	TaskProbe          = "taskProbe"
 	TaskOutput         = "taskOutput"
+	TaskOutputLiveOnly = "taskOutputLiveOnly"
+	LiveTaskCensus     = "liveTaskCensus"
 	TaskKill           = "taskKill"
 	TerminalBackground = "terminalBackground"
 	SubagentCancel     = "subagentCancel"
 	SubagentMessage    = "subagentMessage"
+	SubagentReuse      = "subagentReuse"
 )
 
 // A UI stop can notify the agent. Teardown is silent.

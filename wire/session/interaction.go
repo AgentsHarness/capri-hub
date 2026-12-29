@@ -1,5 +1,7 @@
 package session
 
+import "strings"
+
 // PermissionResult is the client-response result for a permission card.
 // The selected ID belongs to the card, including for a rejection. A cancelled
 // reply may carry a follow-up when the provider offers a reject-once option.
@@ -45,6 +47,49 @@ func InteractionTool(tool map[string]any) bool {
 		if nested, ok := tool[key].(map[string]any); ok && InteractionTool(nested) {
 			return true
 		}
+	}
+	return false
+}
+
+// IsInteractionEnvelope reports whether a live event or stored history row
+// carries a private interaction payload that must be withheld from guests.
+// Legacy carrier recognition lives in the shared contract rather than in the
+// Hub relay so transport code stays provider-agnostic.
+func IsInteractionEnvelope(row map[string]any) bool {
+	if row == nil {
+		return false
+	}
+	if InteractionTool(row) || legacyInteractionMethod(row) {
+		return true
+	}
+	for _, field := range []string{"type", "sessionUpdate", "method"} {
+		switch row[field] {
+		case "client_request", "client_request_resolved", "pending_interaction", "interaction_resolved", "diff_review", "permission_request", "permission_response":
+			return true
+		}
+	}
+	for _, field := range []string{"params", "update", "toolCall", "toolCallUpdate"} {
+		if nested, ok := row[field].(map[string]any); ok && IsInteractionEnvelope(nested) {
+			return true
+		}
+	}
+	return false
+}
+
+func legacyInteractionMethod(req map[string]any) bool {
+	params, _ := req["params"].(map[string]any)
+	kind, _ := req["interactionKind"].(string)
+	if kind == "" {
+		kind, _ = params["interactionKind"].(string)
+	}
+	if (PendingReq{InteractionKind: kind}).GuestKind() != GuestOther {
+		return true
+	}
+	method, _ := req["method"].(string)
+	switch strings.TrimPrefix(method, "_") {
+	case "session/request_permission", "x.ai/ask_user_question", "x.ai/exit_plan_mode",
+		"x.ai/folder_trust/request", "x.ai/diff_review", "x.ai/mcp/elicit":
+		return true
 	}
 	return false
 }

@@ -3,6 +3,8 @@ package hub
 import (
 	"sort"
 	"time"
+
+	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
 // 在线订阅者面板的数据面。
@@ -40,19 +42,7 @@ type SubscriberInfo struct {
 // SubscriberRow is one row of the admin subscriber panel (GET
 // /api/subscribers). Timestamps are epoch milliseconds to match the FE's
 // other stamps.
-type SubscriberRow struct {
-	ID          int64  `json:"id"`
-	IP          string `json:"ip,omitempty"`
-	UserAgent   string `json:"userAgent,omitempty"`
-	Role        string `json:"role"`
-	UserID      string `json:"userId,omitempty"`
-	UserLabel   string `json:"userLabel,omitempty"`
-	GuestID     string `json:"guestId,omitempty"`
-	GuestLabel  string `json:"guestLabel,omitempty"`
-	HostID      string `json:"hostId,omitempty"`
-	SessionID   string `json:"sessionId,omitempty"`
-	ConnectedAt int64  `json:"connectedAt"`
-}
+type SubscriberRow = capri.SubscriberRow
 
 // Subscribers returns a stable snapshot of every live browser subscriber,
 // oldest registration first. Rows carry no secrets: a guest is identified

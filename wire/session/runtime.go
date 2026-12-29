@@ -37,6 +37,7 @@ const (
 const (
 	SessionArchive  = "sessionArchive"
 	SessionInfo     = "sessionInfo"
+	SessionPlan     = "sessionPlan"
 	SessionStats    = "sessionStats"
 	SessionUsage    = "sessionUsage"
 	ContextUsageCap = "contextUsage"
@@ -44,8 +45,7 @@ const (
 
 //capri:capability
 const (
-	InteractiveQuestions = "interactiveQuestions"
-	ClientResponseCap    = "clientResponse"
+	ClientResponseCap = "clientResponse"
 )
 
 //capri:capability
@@ -61,11 +61,10 @@ const (
 )
 
 // CapabilityVersion is the Host session protocol level, independent of the
-// transport frame version. Version 13 unifies runtime inventories under
-// /api/session/catalog/* with typed payloads, removes legacy duplicate session
-// endpoints and orphaned provider actions, and moves client UI traits onto
-// explicit capabilities.
-const CapabilityVersion = 13
+// transport frame version. Version 14 promotes session plan and full-text
+// history search to standard session routes, removes dead ignored events,
+// exports typed core event payloads, and normalizes tool/usage semantics.
+const CapabilityVersion = 14
 
 // Command describes a single native slash token. Execution always uses the
 // session prompt channel. Provider paths, scripts and settings stay private.

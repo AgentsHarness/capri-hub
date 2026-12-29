@@ -8,47 +8,6 @@ import (
 	capri "github.com/AgentsHarness/capri-hub/wire/session"
 )
 
-// Historical envelopes can predate the public interaction kind. Recognize
-// native carriers here only to remove sensitive content from guest replay.
-func historicalInteraction(req map[string]any) bool {
-	params, _ := req["params"].(map[string]any)
-	kind, _ := req["interactionKind"].(string)
-	if kind == "" {
-		kind, _ = params["interactionKind"].(string)
-	}
-	if (capri.PendingReq{InteractionKind: kind}).GuestKind() != capri.GuestOther {
-		return true
-	}
-	method, _ := req["method"].(string)
-	switch strings.TrimPrefix(method, "_") {
-	case "session/request_permission", "x.ai/ask_user_question", "x.ai/exit_plan_mode",
-		"x.ai/folder_trust/request", "x.ai/diff_review", "x.ai/mcp/elicit":
-		return true
-	}
-	return false
-}
-
-func interactionEnvelope(row map[string]any) bool {
-	if row == nil {
-		return false
-	}
-	if capri.InteractionTool(row) || historicalInteraction(row) {
-		return true
-	}
-	for _, field := range []string{"type", "sessionUpdate", "method"} {
-		switch row[field] {
-		case "client_request", "client_request_resolved", "pending_interaction", "interaction_resolved", "diff_review", "permission_request", "permission_response":
-			return true
-		}
-	}
-	for _, field := range []string{"params", "update", "fullUpdate", "toolCall", "toolCallUpdate"} {
-		if nested, ok := row[field].(map[string]any); ok && interactionEnvelope(nested) {
-			return true
-		}
-	}
-	return false
-}
-
 // Preserve page coordinates even for lite projection and offset-based reads.
 // An interaction is a live control message, never a replayable guest card.
 func GuestHistory(body []byte, target string) ([]byte, error) {
@@ -82,7 +41,7 @@ func GuestHistory(body []byte, target string) ([]byte, error) {
 				delete(update, "agent_address")
 				updates[i], _ = json.Marshal(fields)
 			}
-			if interactionEnvelope(fields) {
+			if capri.IsInteractionEnvelope(fields) {
 				stub := map[string]any{}
 				if seq, ok := fields["msgSeq"].(float64); ok {
 					stub["msgSeq"] = seq
@@ -129,7 +88,7 @@ func guestProjection(ev Event) Event {
 				return nil
 			}
 		}
-		if interactionEnvelope(row) {
+		if capri.IsInteractionEnvelope(row) {
 			return nil
 		}
 	}

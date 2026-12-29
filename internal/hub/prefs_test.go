@@ -1,13 +1,11 @@
 package hub
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
-// Preference entries: merge semantics, the legacy bridge, and the projection.
+// Preference entries: merge semantics and projection.
 //
 // Timestamps are anchored at "now" (t0) plus small offsets: tombstones are
 // pruned by wall clock (prefsTombstoneHorizon), so epoch-scale numbers would
@@ -255,46 +253,6 @@ func TestPrefsEntriesPersistedAcrossRestart(t *testing.T) {
 		if id == "s2" {
 			t.Errorf("s2 resurrected after restart: %v", got.PinnedSessions)
 		}
-	}
-}
-
-// A hub upgrading over a pre-entries prefs.json keeps the old doc as the
-// baseline, and a client cache that predates the upgrade cannot push its
-// stale copy back over it.
-func TestPrefsUpgradedHubMaterializesLegacyFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "prefs.json"),
-		[]byte(`{"pinnedWorkspaces":["/a"],"pinnedSessions":["s1"],"todos":{"s1":"todo"},"version":41}`), 0o600); err != nil {
-		t.Fatalf("write prefs.json: %v", err)
-	}
-	h := NewWithDir(dir)
-	got, version := h.Prefs()
-	if len(got.Entries) != 3 {
-		t.Fatalf("legacy doc not materialized into entries: %+v", got.Entries)
-	}
-	if version != 41 {
-		t.Errorf("version = %d, want the persisted 41", version)
-	}
-	// The migrated cache of a browser that has never synced is stamped 0.
-	staleClient := PrefsEntries{
-		"se:s1":   sePin("s1", 0, "old"),
-		"todo:s1": {V: "completed", At: 0, Site: "old"},
-	}
-	if _, err := h.SetPrefs(docWith(staleClient)); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = h.Prefs()
-	if got.Todos["s1"] != "todo" {
-		t.Errorf("todos = %v, want the hub's status (a stale cache must not win)", got.Todos)
-	}
-	// A key the hub has never heard of still comes through — a genuinely
-	// local-only pin is data, not noise.
-	if _, err := h.SetPrefs(docWith(PrefsEntries{"se:localonly": sePin("localonly", 0, "old")})); err != nil {
-		t.Fatal(err)
-	}
-	got, _ = h.Prefs()
-	if len(got.PinnedSessions) != 2 {
-		t.Errorf("pinnedSessions = %v, want s1 plus the local-only pin", got.PinnedSessions)
 	}
 }
 

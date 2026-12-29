@@ -537,7 +537,7 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.host1.respond("/api/git-info", map[string]any{"ok": true, "branch": "topic", "isWorktree": true, "mainRepo": "/private", "other": true})
-	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info", "/api/extensions/grok/plan"} {
+	for _, path := range []string{"/api/session-info", "/api/session/info", "/api/session/usage", "/api/session-stats", "/api/git-info", "/api/session/plan"} {
 		res, _ := f.do(t, guest.Token, http.MethodPost, path+"?host=h1", map[string]any{"sessionId": "other"})
 		if res.StatusCode != http.StatusForbidden {
 			t.Fatalf("%s accepted an ungranted session: %d", path, res.StatusCode)
@@ -561,16 +561,18 @@ func TestCapriSessionReadsPinnedToGuest(t *testing.T) {
 		}
 		sent := data["echo"].(map[string]any)["body"].(map[string]any)
 		want := map[string]any{"sessionId": id}
-		if path == "/api/session-stats" || path == "/api/extensions/grok/plan" || path == "/api/session-info" {
+		if path == "/api/session-stats" || path == "/api/session/plan" || path == "/api/session-info" {
 			want["cwd"] = "/pi"
 		}
 		if !maps.Equal(sent, want) {
 			t.Fatalf("%s crossed session scope: %v", path, sent)
 		}
 	}
-	res, _ := f.do(t, guest.Token, http.MethodPost, "/api/usage-report?host=h1", map[string]any{"sessionId": id})
-	if res.StatusCode != http.StatusForbidden {
-		t.Fatal("guest gained access to host report")
+	for _, denied := range []string{"/api/usage-report", "/api/extensions/grok/plan"} {
+		res, _ := f.do(t, guest.Token, http.MethodPost, denied+"?host=h1", map[string]any{"sessionId": id})
+		if res.StatusCode != http.StatusForbidden {
+			t.Fatalf("guest gained access to %s: %d", denied, res.StatusCode)
+		}
 	}
 }
 

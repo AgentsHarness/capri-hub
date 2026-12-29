@@ -41,9 +41,6 @@ func (h *Hub) loadUserPrefs() {
 	}
 	for id, rec := range doc.Users {
 		prefs := sanitizePrefs(rec.Prefs)
-		if len(prefs.Entries) == 0 {
-			prefs.Entries = entriesFromSnapshot(prefs, nowStamp().UnixMilli())
-		}
 		h.userPrefs[id] = userPrefsState{Prefs: prefs, Version: rec.Version}
 	}
 }

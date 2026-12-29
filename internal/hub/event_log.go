@@ -33,8 +33,8 @@ func (s *session) logEventFailure(info HostInfo, ev Event, raw json.RawMessage) 
 	}
 	detail.SessionID = eventSessionID(ev)
 	switch kind {
-	case "turn_completed", "done", "prompt_complete":
-		reason := cmp.Or(detail.StopReason, detail.Update.StopReason, detail.Params.StopReason)
+	case "turn_completed", "done":
+		reason := cmp.Or(detail.StopReason, detail.Update.StopReason)
 		if reason != "error" && reason != "rate_limit" && reason != "failed" {
 			return
 		}
