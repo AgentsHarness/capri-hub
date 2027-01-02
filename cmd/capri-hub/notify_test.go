@@ -56,6 +56,7 @@ func TestNotificationsAPI(t *testing.T) {
 	// Admin saves config; token is never echoed back.
 	status, out, raw := callJSON(t, srv, "admin-secret", http.MethodPut, "/api/notifications", map[string]any{
 		"enabled":         true,
+		"browserEnabled":  true,
 		"topic":           "capri-admin",
 		"token":           "tk_admin_secret",
 		"skipWhenViewing": true,
@@ -70,7 +71,7 @@ func TestNotificationsAPI(t *testing.T) {
 		t.Fatalf("admin PUT status=%d raw=%s", status, raw)
 	}
 	cfg, _ := out["config"].(map[string]any)
-	if cfg["hasToken"] != true || cfg["topic"] != "capri-admin" || cfg["defaultServerUrl"] != "https://ntfy.example.com" {
+	if cfg["hasToken"] != true || cfg["browserEnabled"] != true || cfg["topic"] != "capri-admin" || cfg["defaultServerUrl"] != "https://ntfy.example.com" {
 		t.Fatalf("unexpected admin config: %s", raw)
 	}
 	if _, leaked := cfg["token"]; leaked {

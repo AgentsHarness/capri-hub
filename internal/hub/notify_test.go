@@ -102,9 +102,19 @@ func TestNotifyPersistenceAndValidation(t *testing.T) {
 		}
 	}
 
+	// Browser-only config works without an ntfy topic.
+	browserOnly, err := h.SetNotifyConfigFor("root", NotifyConfigUpdate{
+		Enabled:        false,
+		BrowserEnabled: boolPtr(true),
+	})
+	if err != nil || !browserOnly.BrowserEnabled || browserOnly.Enabled {
+		t.Fatalf("browser-only save failed: view=%+v err=%v", browserOnly, err)
+	}
+
 	// Valid save with token; view masks token.
 	view, err := h.SetNotifyConfigFor("root", NotifyConfigUpdate{
 		Enabled:         true,
+		BrowserEnabled:  boolPtr(true),
 		Topic:           "capri_root-1",
 		Token:           strPtr("tk_secret_123"),
 		SkipWhenViewing: boolPtr(true),
@@ -113,18 +123,18 @@ func TestNotifyPersistenceAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetNotifyConfigFor: %v", err)
 	}
-	if !view.Enabled || !view.HasToken || view.DefaultServerURL != "https://ntfy.example.com" || !view.DefaultServerConfigured {
+	if !view.Enabled || !view.BrowserEnabled || !view.HasToken || view.DefaultServerURL != "https://ntfy.example.com" || !view.DefaultServerConfigured {
 		t.Fatalf("unexpected view: %+v", view)
 	}
 
-	// Update with Token == nil preserves existing token.
+	// Update with Token == nil and BrowserEnabled == nil preserves existing values.
 	view2, err := h.SetNotifyConfigFor("root", NotifyConfigUpdate{
 		Enabled: true,
 		Topic:   "capri_root-2",
 		Token:   nil,
 	})
-	if err != nil || !view2.HasToken || view2.Topic != "capri_root-2" {
-		t.Fatalf("preserve token failed: view=%+v err=%v", view2, err)
+	if err != nil || !view2.HasToken || !view2.BrowserEnabled || view2.Topic != "capri_root-2" {
+		t.Fatalf("preserve token/browser failed: view=%+v err=%v", view2, err)
 	}
 
 	// File permissions must be 0600 and survive reload.
@@ -138,7 +148,7 @@ func TestNotifyPersistenceAndValidation(t *testing.T) {
 
 	h2 := NewWithDir(dir)
 	reloaded := h2.NotifyConfigFor("root")
-	if !reloaded.Enabled || reloaded.Topic != "capri_root-2" || !reloaded.HasToken || reloaded.Events.TaskComplete {
+	if !reloaded.Enabled || !reloaded.BrowserEnabled || reloaded.Topic != "capri_root-2" || !reloaded.HasToken || reloaded.Events.TaskComplete {
 		t.Fatalf("reloaded config mismatch: %+v", reloaded)
 	}
 
@@ -228,8 +238,8 @@ func TestNotifyPerOwnerDispatchDedupAndViewingSuppression(t *testing.T) {
 	if got.Msg.Topic != "topic-root" || got.Msg.Priority != 4 || got.Msg.Title != "Mac Studio 需要审批" {
 		t.Fatalf("unexpected approval msg: %+v", got.Msg)
 	}
-	if !strings.Contains(got.Msg.Message, "修登录超时") || !strings.Contains(got.Msg.Message, "执行 git status") {
-		t.Fatalf("approval message missing context: %q", got.Msg.Message)
+	if got.Msg.Message != "执行 git status\n会话：修登录超时" {
+		t.Fatalf("approval message = %q, want detail first + session context", got.Msg.Message)
 	}
 	if got.Msg.Click != "https://agents.example.com/?host=h-root&session=s1" {
 		t.Fatalf("click = %q", got.Msg.Click)
@@ -282,7 +292,9 @@ func TestNotifyPerOwnerDispatchDedupAndViewingSuppression(t *testing.T) {
 	}
 	expectNoNtfy(t, ch, 120*time.Millisecond)
 
-	// Viewing suppression: root browser watching (h-root, s1) suppresses push.
+	// Browser focus suppression: while any owner browser tab has focus,
+	// ntfy is suppressed for BOTH the viewed session s1 AND other sessions s2
+	// (even when SkipWhenViewing is false).
 	subCh, unsub, _, ok := h.TrySubscribeScopedInfo(0, "h-root", "root", "admin", SubscriberInfo{})
 	if !ok {
 		t.Fatal("subscribe root")
@@ -292,38 +304,37 @@ func TestNotifyPerOwnerDispatchDedupAndViewingSuppression(t *testing.T) {
 	h.SetSubscriberPresence(subCh, true)
 
 	if !hubRaw(h, "h-root", Event{"seq": uint64(7), "type": "task_completed", "sessionId": "s1", "taskId": "t1", "title": "go test"}) {
-		t.Fatal("ingest viewed task_completed")
+		t.Fatal("ingest focused s1 task_completed")
+	}
+	if !hubRaw(h, "h-root", Event{"seq": uint64(8), "type": "task_completed", "sessionId": "s2", "taskId": "t2-focused", "title": "go build", "failed": true}) {
+		t.Fatal("ingest focused s2 task_completed")
 	}
 	expectNoNtfy(t, ch, 120*time.Millisecond)
 
-	// Blurred/hidden tab on (h-root, s1) immediately stops suppressing.
+	// Even with SkipWhenViewing=false, a focused browser still suppresses ntfy.
+	if _, err := h.SetNotifyConfigFor("root", NotifyConfigUpdate{
+		Enabled:         true,
+		Topic:           "topic-root",
+		SkipWhenViewing: boolPtr(false),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !hubRaw(h, "h-root", Event{"seq": uint64(9), "type": "task_completed", "sessionId": "s2", "taskId": "t2-focused-noskip", "title": "still focused"}) {
+		t.Fatal("ingest focused task_completed with skipWhenViewing=false")
+	}
+	expectNoNtfy(t, ch, 120*time.Millisecond)
+
+	// Blurred/hidden browser immediately resumes ntfy for both s1 and s2.
 	h.SetSubscriberPresence(subCh, false)
-	if !hubRaw(h, "h-root", Event{"seq": uint64(8), "type": "task_completed", "sessionId": "s1", "taskId": "t1-blur", "title": "blurred task"}) {
+	if !hubRaw(h, "h-root", Event{"seq": uint64(10), "type": "task_completed", "sessionId": "s1", "taskId": "t1-blur", "title": "blurred task"}) {
 		t.Fatal("ingest blurred task_completed")
 	}
 	gotBlur := waitNtfy(t, ch)
-	if !strings.Contains(gotBlur.Msg.Message, "blurred task") {
+	if gotBlur.Msg.Message != "blurred task\n会话：修登录超时" {
 		t.Fatalf("unexpected blurred msg: %+v", gotBlur.Msg)
 	}
 
-	// Focused tab that goes idle past notifyActiveTimeout also stops suppressing.
-	prevTimeout := notifyActiveTimeout
-	notifyActiveTimeout = 30 * time.Millisecond
-	t.Cleanup(func() { notifyActiveTimeout = prevTimeout })
-	h.SetSubscriberPresence(subCh, true)
-	time.Sleep(50 * time.Millisecond)
-	if !hubRaw(h, "h-root", Event{"seq": uint64(9), "type": "task_completed", "sessionId": "s1", "taskId": "t1-idle", "title": "idle task"}) {
-		t.Fatal("ingest idle task_completed")
-	}
-	gotIdle := waitNtfy(t, ch)
-	if !strings.Contains(gotIdle.Msg.Message, "idle task") {
-		t.Fatalf("unexpected idle msg: %+v", gotIdle.Msg)
-	}
-	notifyActiveTimeout = prevTimeout
-	h.SetSubscriberPresence(subCh, true)
-
-	// Different session s2 still pushes while s1 is actively viewed.
-	if !hubRaw(h, "h-root", Event{"seq": uint64(10), "type": "task_completed", "sessionId": "s2", "taskId": "t2", "title": "go build", "failed": true}) {
+	if !hubRaw(h, "h-root", Event{"seq": uint64(11), "type": "task_completed", "sessionId": "s2", "taskId": "t2", "title": "go build", "failed": true}) {
 		t.Fatal("ingest unviewed task_completed")
 	}
 	gotTask := waitNtfy(t, ch)
@@ -414,6 +425,7 @@ func TestNotifyTurnPromptFromRelayAndHostFetch(t *testing.T) {
 	}()
 
 	// Case 1: prompt relayed through Hub (POST /api/prompt) matches turn_completed by promptId.
+	// Line 1 is this turn's prompt, line 2 is session context.
 	fh.events(1, 0, `{"seq":1,"type":"session_info","sessionId":"s-hub","title":"优化测试","cwd":"/Users/benin/ccwork/acp-hub"}`)
 	promptBody := json.RawMessage(`{"sessionId":"s-hub","blocks":[{"type":"text","text":"给通知加上本轮用户 Prompt"}],"meta":{"promptId":"pm-1"}}`)
 	if resp, err := h.Dispatch(ctx, "h-live", http.MethodPost, capri.PromptPath, promptBody); err != nil || resp.Status != 200 {
@@ -424,7 +436,7 @@ func TestNotifyTurnPromptFromRelayAndHostFetch(t *testing.T) {
 	if got1.Msg.Title != "MacBook Air · acp-hub 已完成" {
 		t.Fatalf("got1.Title = %q", got1.Msg.Title)
 	}
-	if got1.Msg.Message != "优化测试\n给通知加上本轮用户 Prompt" {
+	if got1.Msg.Message != "给通知加上本轮用户 Prompt\n会话：优化测试" {
 		t.Fatalf("got1.Message = %q", got1.Msg.Message)
 	}
 
@@ -435,7 +447,58 @@ func TestNotifyTurnPromptFromRelayAndHostFetch(t *testing.T) {
 	if got2.Msg.Title != "MacBook Air · acp-fe 已完成" {
 		t.Fatalf("got2.Title = %q", got2.Msg.Title)
 	}
-	if got2.Msg.Message != "登录排查\n把通知改成显示用户本轮的Prompt" {
+	if got2.Msg.Message != "把通知改成显示用户本轮的Prompt\n会话：登录排查" {
 		t.Fatalf("got2.Message = %q", got2.Msg.Message)
+	}
+
+	// Case 3: Host sends promptText directly on turn_completed (authoritative, no relay or fetch needed).
+	// On Turn 1 when sessionTitle equals promptText, no duplicate second line is shown.
+	fh.events(4, 0, `{"seq":4,"type":"session_info","sessionId":"s-direct","title":"排查构建失败","cwd":"/Users/benin/ccwork/acp-host"}`)
+	fh.events(5, 0, `{"seq":5,"type":"turn_completed","sessionId":"s-direct","promptId":"pm-d1","promptText":"排查构建失败","stopReason":"end_turn"}`)
+	got3 := waitNtfy(t, ch)
+	if got3.Msg.Message != "排查构建失败" {
+		t.Fatalf("turn 1 redundant title should collapse: got %q", got3.Msg.Message)
+	}
+
+	// Turn 2 on s-direct arrives with its own promptText (and also via user_chunk):
+	// must show Turn 2's prompt on line 1, NOT Turn 1's prompt!
+	fh.events(6, 0, `{"seq":6,"type":"turn_completed","sessionId":"s-direct","promptId":"pm-d2","promptText":"把第二轮改完并补单测","stopReason":"end_turn"}`)
+	got4 := waitNtfy(t, ch)
+	if got4.Msg.Message != "把第二轮改完并补单测\n会话：排查构建失败" {
+		t.Fatalf("turn 2 promptText message = %q", got4.Msg.Message)
+	}
+
+	// Case 4: user_chunk on live stream captures prompt for a non-relayed turn even without promptText.
+	fh.events(7, 0, `{"seq":7,"type":"session_info","sessionId":"s-chunk","title":"首个问题","cwd":"/Users/benin/ccwork/acp-fe"}`)
+	fh.events(8, 0, `{"seq":8,"type":"user_chunk","sessionId":"s-chunk","promptId":"pm-c2","text":"第二轮从直连发出的问题"}`)
+	fh.events(9, 0, `{"seq":9,"type":"turn_completed","sessionId":"s-chunk","promptId":"pm-c2","stopReason":"end_turn"}`)
+	got5 := waitNtfy(t, ch)
+	if got5.Msg.Message != "第二轮从直连发出的问题\n会话：首个问题" {
+		t.Fatalf("user_chunk message = %q", got5.Msg.Message)
+	}
+}
+
+func TestNotifyNeverLeaksPreviousTurnPromptOnMiss(t *testing.T) {
+	st := newNotifyWorkerState()
+	st.setSessionMeta("h1", "s1", "第一轮问题", "/work/capri")
+	st.setPrompt("h1", "s1", "p1", "第一轮问题", true)
+
+	cfg := NotifyConfig{
+		Enabled: true,
+		Topic:   "t1",
+		Events:  defaultNotifyEvents(),
+	}
+	raw := json.RawMessage(`{"type":"turn_completed","sessionId":"s1","promptId":"p2","stopReason":"end_turn"}`)
+	msg, ok := buildNotifyMessage(st, cfg, NotifyOptions{}, notifyWorkItem{
+		ownerID: "root", hostID: "h1", hostName: "Mac", eventType: "turn_completed", sessionID: "s1", raw: raw,
+	}, "", time.Now())
+	if !ok {
+		t.Fatal("expected notification")
+	}
+	if strings.HasPrefix(msg.Message, "第一轮问题") {
+		t.Fatalf("leaked Turn 1 prompt as Turn 2 primary detail: %q", msg.Message)
+	}
+	if msg.Message != "回合已完成\n会话：第一轮问题" {
+		t.Fatalf("unexpected fallback message: %q", msg.Message)
 	}
 }

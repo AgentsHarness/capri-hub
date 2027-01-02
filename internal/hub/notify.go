@@ -28,15 +28,11 @@ const (
 	notifyTitleCap     = 1024
 	notifyPromptCap    = 1024
 	notifyDedupCap     = 2048
-	notifyHTTPTimeout  = 10 * time.Second
-	notifyFetchTimeout = 2 * time.Second
-	maxNotifyBodyLen   = 180
+	notifyHTTPTimeout   = 10 * time.Second
+	notifyFetchTimeout  = 2 * time.Second
+	maxNotifyBodyLen    = 180
+	maxNotifyContextLen = 48
 )
-
-// notifyActiveTimeout bounds how long a focused tab counts as actively
-// viewed without fresh user input (e.g. walking away without locking screen).
-// A var so tests can shrink it.
-var notifyActiveTimeout = 60 * time.Second
 
 var (
 	ErrNotifyTopicRequired = errors.New("启用推送时需要填写 Topic")
@@ -74,9 +70,11 @@ func defaultNotifyEvents() NotifyEvents {
 	}
 }
 
-// NotifyConfig is one user's persisted outbound notification config.
+// NotifyConfig is one user's persisted notification config (shared between
+// browser notifications and outbound ntfy push).
 type NotifyConfig struct {
 	Enabled         bool         `json:"enabled"`
+	BrowserEnabled  bool         `json:"browserEnabled"`
 	ServerURL       string       `json:"serverUrl,omitempty"`
 	Topic           string       `json:"topic"`
 	Token           string       `json:"token,omitempty"`
@@ -87,6 +85,7 @@ type NotifyConfig struct {
 // NotifyConfigView is the browser-facing representation (never exposes Token).
 type NotifyConfigView struct {
 	Enabled                 bool         `json:"enabled"`
+	BrowserEnabled          bool         `json:"browserEnabled"`
 	ServerURL               string       `json:"serverUrl"`
 	Topic                   string       `json:"topic"`
 	HasToken                bool         `json:"hasToken"`
@@ -100,6 +99,7 @@ type NotifyConfigView struct {
 // Token nil keeps the persisted token; empty string clears it.
 type NotifyConfigUpdate struct {
 	Enabled         bool          `json:"enabled"`
+	BrowserEnabled  *bool         `json:"browserEnabled,omitempty"`
 	ServerURL       string        `json:"serverUrl"`
 	Topic           string        `json:"topic"`
 	Token           *string       `json:"token,omitempty"`
@@ -245,6 +245,7 @@ func (h *Hub) notifyViewLocked(ownerID string) NotifyConfigView {
 	dispURL, configured := h.defaultDisplayServerLocked()
 	return NotifyConfigView{
 		Enabled:                 cfg.Enabled,
+		BrowserEnabled:          cfg.BrowserEnabled,
 		ServerURL:               cfg.ServerURL,
 		Topic:                   cfg.Topic,
 		HasToken:                cfg.Token != "",
@@ -269,6 +270,9 @@ func mergeNotifyUpdate(prev NotifyConfig, hadPrev bool, upd NotifyConfigUpdate) 
 		next.Events = defaultNotifyEvents()
 	}
 	next.Enabled = upd.Enabled
+	if upd.BrowserEnabled != nil {
+		next.BrowserEnabled = *upd.BrowserEnabled
+	}
 	next.ServerURL = strings.TrimRight(strings.TrimSpace(upd.ServerURL), "/")
 	next.Topic = strings.TrimSpace(upd.Topic)
 	if upd.SkipWhenViewing != nil {
@@ -554,7 +558,7 @@ func (h *Hub) publishNtfy(ctx context.Context, serverURL, token string, userProv
 func notifyInterestingEvent(evType string) bool {
 	switch evType {
 	case "client_request", "turn_completed", "done", "error", "task_completed",
-		"session_info", "sessions_changed", "user_message":
+		"session_info", "sessions_changed", "user_message", "user_chunk":
 		return true
 	default:
 		return false
@@ -671,12 +675,23 @@ type sessionNotifyMeta struct {
 	cwd   string
 }
 
+type cachedPrompt struct {
+	text          string
+	authoritative bool
+}
+
+type lastPromptEntry struct {
+	promptID  string
+	text      string
+	chunkOpen bool
+}
+
 type notifyWorkerState struct {
 	sessions        map[string]sessionNotifyMeta
 	sessionOrder    []string
-	promptByID      map[string]string
+	promptByID      map[string]cachedPrompt
 	promptByIDOrder []string
-	lastPrompt      map[string]string
+	lastPrompt      map[string]lastPromptEntry
 	lastPromptOrder []string
 	dedup           map[string]time.Time
 }
@@ -684,8 +699,8 @@ type notifyWorkerState struct {
 func newNotifyWorkerState() *notifyWorkerState {
 	return &notifyWorkerState{
 		sessions:   make(map[string]sessionNotifyMeta, 64),
-		promptByID: make(map[string]string, 128),
-		lastPrompt: make(map[string]string, 64),
+		promptByID: make(map[string]cachedPrompt, 128),
+		lastPrompt: make(map[string]lastPromptEntry, 64),
 		dedup:      make(map[string]time.Time, 128),
 	}
 }
@@ -725,7 +740,7 @@ func (st *notifyWorkerState) getSessionMeta(hostID, sessionID string) sessionNot
 	return st.sessions[hostID+"\x00"+sessionID]
 }
 
-func (st *notifyWorkerState) setPrompt(hostID, sessionID, promptID, text string) {
+func (st *notifyWorkerState) setPrompt(hostID, sessionID, promptID, text string, authoritative bool) {
 	text = truncateNotifyText(text)
 	if hostID == "" || sessionID == "" || text == "" {
 		return
@@ -739,7 +754,7 @@ func (st *notifyWorkerState) setPrompt(hostID, sessionID, promptID, text string)
 		}
 		st.lastPromptOrder = append(st.lastPromptOrder, skey)
 	}
-	st.lastPrompt[skey] = text
+	st.lastPrompt[skey] = lastPromptEntry{promptID: promptID, text: text}
 
 	if promptID != "" {
 		pkey := skey + "\x00" + promptID
@@ -751,7 +766,47 @@ func (st *notifyWorkerState) setPrompt(hostID, sessionID, promptID, text string)
 			}
 			st.promptByIDOrder = append(st.promptByIDOrder, pkey)
 		}
-		st.promptByID[pkey] = text
+		st.promptByID[pkey] = cachedPrompt{text: text, authoritative: authoritative}
+	}
+}
+
+func (st *notifyWorkerState) appendChunkPrompt(hostID, sessionID, promptID, text string) {
+	text = truncateNotifyText(text)
+	if hostID == "" || sessionID == "" || text == "" {
+		return
+	}
+	skey := hostID + "\x00" + sessionID
+	if promptID != "" {
+		pkey := skey + "\x00" + promptID
+		if cur, ok := st.promptByID[pkey]; ok {
+			if cur.authoritative {
+				return
+			}
+			text = truncateNotifyText(cur.text + " " + text)
+		}
+		st.setPrompt(hostID, sessionID, promptID, text, false)
+		ent := st.lastPrompt[skey]
+		ent.chunkOpen = true
+		st.lastPrompt[skey] = ent
+		return
+	}
+	if cur, ok := st.lastPrompt[skey]; ok && cur.chunkOpen && cur.promptID == "" {
+		text = truncateNotifyText(cur.text + " " + text)
+	}
+	st.setPrompt(hostID, sessionID, "", text, false)
+	ent := st.lastPrompt[skey]
+	ent.chunkOpen = true
+	st.lastPrompt[skey] = ent
+}
+
+func (st *notifyWorkerState) closeChunkPrompt(hostID, sessionID string) {
+	if hostID == "" || sessionID == "" {
+		return
+	}
+	skey := hostID + "\x00" + sessionID
+	if ent, ok := st.lastPrompt[skey]; ok && ent.chunkOpen {
+		ent.chunkOpen = false
+		st.lastPrompt[skey] = ent
 	}
 }
 
@@ -759,14 +814,24 @@ func (st *notifyWorkerState) getPromptByID(hostID, sessionID, promptID string) s
 	if hostID == "" || sessionID == "" || promptID == "" {
 		return ""
 	}
-	return st.promptByID[hostID+"\x00"+sessionID+"\x00"+promptID]
+	return st.promptByID[hostID+"\x00"+sessionID+"\x00"+promptID].text
 }
 
-func (st *notifyWorkerState) getLastPrompt(hostID, sessionID string) string {
+// getLastPrompt returns the cached last prompt only when it can plausibly
+// belong to promptID: if promptID is non-empty and lastPrompt was recorded for
+// a DIFFERENT promptID, return empty rather than leaking an earlier turn's prompt.
+func (st *notifyWorkerState) getLastPrompt(hostID, sessionID, promptID string) string {
 	if hostID == "" || sessionID == "" {
 		return ""
 	}
-	return st.lastPrompt[hostID+"\x00"+sessionID]
+	ent, ok := st.lastPrompt[hostID+"\x00"+sessionID]
+	if !ok || ent.text == "" {
+		return ""
+	}
+	if promptID != "" && ent.promptID != "" && ent.promptID != promptID {
+		return ""
+	}
+	return ent.text
 }
 
 func (st *notifyWorkerState) seenRecent(key string, ttl time.Duration, now time.Time) bool {
@@ -812,7 +877,7 @@ func (h *Hub) runNotifyWorker(ctx context.Context) {
 func (h *Hub) processNotifyItem(ctx context.Context, st *notifyWorkerState, item notifyWorkItem) {
 	switch item.eventType {
 	case "prompt_recorded":
-		st.setPrompt(item.hostID, item.sessionID, item.promptID, item.prompt)
+		st.setPrompt(item.hostID, item.sessionID, item.promptID, item.prompt, true)
 		return
 	case "user_message":
 		var p struct {
@@ -821,7 +886,26 @@ func (h *Hub) processNotifyItem(ctx context.Context, st *notifyWorkerState, item
 			Text      string `json:"text"`
 		}
 		if json.Unmarshal(item.raw, &p) == nil {
-			st.setPrompt(item.hostID, cmp.Or(p.SessionID, item.sessionID), p.PromptID, p.Text)
+			st.setPrompt(item.hostID, cmp.Or(p.SessionID, item.sessionID), p.PromptID, p.Text, true)
+		}
+		return
+	case "user_chunk":
+		var p struct {
+			SessionID          string `json:"sessionId"`
+			PromptID           string `json:"promptId"`
+			Text               string `json:"text"`
+			DisplayText        string `json:"displayText"`
+			HideFromScrollback bool   `json:"hideFromScrollback"`
+			Meta               struct {
+				PromptID   string `json:"promptId"`
+				PromptIDSn string `json:"prompt_id"`
+			} `json:"meta"`
+		}
+		if json.Unmarshal(item.raw, &p) == nil && !p.HideFromScrollback {
+			sid := cmp.Or(p.SessionID, item.sessionID)
+			pid := cmp.Or(strings.TrimSpace(p.PromptID), strings.TrimSpace(p.Meta.PromptID), strings.TrimSpace(p.Meta.PromptIDSn))
+			text := cmp.Or(strings.TrimSpace(p.DisplayText), strings.TrimSpace(p.Text))
+			st.appendChunkPrompt(item.hostID, sid, pid, text)
 		}
 		return
 	case "session_info":
@@ -852,6 +936,24 @@ func (h *Hub) processNotifyItem(ctx context.Context, st *notifyWorkerState, item
 		return
 	}
 
+	if item.eventType == "turn_completed" || item.eventType == "done" {
+		var p struct {
+			SessionID  string `json:"sessionId"`
+			PromptID   string `json:"promptId"`
+			PromptText string `json:"promptText"`
+			Update     struct {
+				PromptID string `json:"prompt_id"`
+			} `json:"update"`
+		}
+		if json.Unmarshal(item.raw, &p) == nil {
+			sid := cmp.Or(p.SessionID, item.sessionID)
+			st.closeChunkPrompt(item.hostID, sid)
+			if strings.TrimSpace(p.PromptText) != "" {
+				st.setPrompt(item.hostID, sid, cmp.Or(p.PromptID, p.Update.PromptID), p.PromptText, true)
+			}
+		}
+	}
+
 	h.mu.Lock()
 	cfg, ok := h.notifyConfigs[item.ownerID]
 	opts := h.notifyOpts
@@ -860,6 +962,11 @@ func (h *Hub) processNotifyItem(ctx context.Context, st *notifyWorkerState, item
 		return
 	}
 
+	// 浏览器处于焦点时始终不发 ntfy（无论当前打开的是哪个会话或 Host）。
+	if h.isOwnerBrowserFocused(item.ownerID) {
+		return
+	}
+	// 兼容尚未上报 presence 的旧前端：开启免打扰且正在查看同一会话时抑制。
 	if cfg.SkipWhenViewing && item.sessionID != "" && h.isOwnerViewingSession(item.ownerID, item.hostID, item.sessionID) {
 		return
 	}
@@ -903,6 +1010,7 @@ func (h *Hub) enrichNotifyContext(ctx context.Context, st *notifyWorkerState, it
 	if item.eventType == "turn_completed" || item.eventType == "done" {
 		var p struct {
 			PromptID   string `json:"promptId"`
+			PromptText string `json:"promptText"`
 			StopReason string `json:"stopReason"`
 			Update     struct {
 				PromptID   string `json:"prompt_id"`
@@ -914,7 +1022,7 @@ func (h *Hub) enrichNotifyContext(ctx context.Context, st *notifyWorkerState, it
 		if reason != "cancelled" && reason != "canceled" && reason != "abort" && reason != "aborted" &&
 			reason != "error" && reason != "failed" && reason != "rate_limit" {
 			promptID = cmp.Or(p.PromptID, p.Update.PromptID)
-			needPrompt = st.getPromptByID(item.hostID, item.sessionID, promptID) == ""
+			needPrompt = strings.TrimSpace(p.PromptText) == "" && st.getPromptByID(item.hostID, item.sessionID, promptID) == ""
 		}
 	}
 	if meta.cwd != "" && meta.title != "" && !needPrompt {
@@ -961,11 +1069,37 @@ func (h *Hub) enrichNotifyContext(ctx context.Context, st *notifyWorkerState, it
 	}
 	for i := len(page.PromptPreviews) - 1; i >= 0; i-- {
 		if t := truncateNotifyText(page.PromptPreviews[i]); t != "" {
-			st.setPrompt(item.hostID, item.sessionID, promptID, t)
 			return t
 		}
 	}
 	return ""
+}
+
+// isOwnerBrowserFocused reports whether any non-guest browser tab belonging to
+// ownerID currently has focus. When the browser is focused, ntfy pushes are
+// suppressed regardless of which host or session is open.
+func (h *Hub) isOwnerBrowserFocused(ownerID string) bool {
+	cur := h.subs.Load()
+	if cur == nil {
+		return false
+	}
+	owner := hostOwnerOrDefault(ownerID)
+	for _, s := range *cur {
+		if s.guest {
+			continue
+		}
+		if owner == "root" {
+			if s.role != "admin" && s.role != "" {
+				continue
+			}
+		} else if s.role != "user" || s.userID != owner {
+			continue
+		}
+		if s.presenceDeclared.Load() && s.focused.Load() {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Hub) isOwnerViewingSession(ownerID, hostID, sessionID string) bool {
@@ -988,17 +1122,15 @@ func (h *Hub) isOwnerViewingSession(ownerID, hostID, sessionID string) bool {
 		} else if s.role != "user" || s.userID != owner {
 			continue
 		}
+		// Clients that report presence are already decided by isOwnerBrowserFocused.
+		if s.presenceDeclared.Load() {
+			continue
+		}
 		if !s.watches(hostID) || !s.viewDeclared.Load() {
 			continue
 		}
 		if sid, _ := s.session.Load().(string); sid != sessionID {
 			continue
-		}
-		if s.presenceDeclared.Load() {
-			last := s.lastActiveUnixNano.Load()
-			if last == 0 || time.Since(time.Unix(0, last)) > notifyActiveTimeout {
-				continue
-			}
 		}
 		return true
 	}
@@ -1057,12 +1189,10 @@ func buildNotifyMessage(st *notifyWorkerState, cfg NotifyConfig, opts NotifyOpti
 		if p.RequestID != "" && st.seenRecent("req:"+item.hostID+"\x00"+sid+"\x00"+p.RequestID, 10*time.Minute, now) {
 			return ntfyMessage{}, false
 		}
-		title := hostLabel + " 需要审批"
-		if p.InteractionKind == "ask_user_question" || p.InteractionKind == "question" {
-			title = hostLabel + " 需要回复"
-		}
+		title := hostLabel + " " + clientRequestTitleSuffix(p.InteractionKind)
 		detail := describeClientRequest(p.InteractionKind, p.Params)
-		body := joinNotifyBody(sessionTitle, detail)
+		ctxPrefix, ctxText := secondaryPromptOrSession(st.getLastPrompt(item.hostID, sid, ""), sessionTitle)
+		body := formatNotifyBody(detail, ctxPrefix, ctxText)
 		return ntfyMessage{
 			Topic:    cfg.Topic,
 			Title:    title,
@@ -1075,6 +1205,7 @@ func buildNotifyMessage(st *notifyWorkerState, cfg NotifyConfig, opts NotifyOpti
 		var p struct {
 			SessionID   string `json:"sessionId"`
 			PromptID    string `json:"promptId"`
+			PromptText  string `json:"promptText"`
 			StopReason  string `json:"stopReason"`
 			AgentResult string `json:"agentResult"`
 			Update      struct {
@@ -1091,6 +1222,12 @@ func buildNotifyMessage(st *notifyWorkerState, cfg NotifyConfig, opts NotifyOpti
 			return ntfyMessage{}, false
 		}
 		promptID := cmp.Or(p.PromptID, p.Update.PromptID)
+		turnPrompt := cmp.Or(
+			truncateNotifyText(p.PromptText),
+			st.getPromptByID(item.hostID, sid, promptID),
+			fetchedPrompt,
+			st.getLastPrompt(item.hostID, sid, promptID),
+		)
 		isErr := reason == "error" || reason == "failed" || reason == "rate_limit"
 		if isErr {
 			if !cfg.Events.Error {
@@ -1103,10 +1240,11 @@ func buildNotifyMessage(st *notifyWorkerState, cfg NotifyConfig, opts NotifyOpti
 				return ntfyMessage{}, false
 			}
 			detail := truncateNotifyText(cmp.Or(p.AgentResult, p.Update.AgentResult, "执行异常结束（"+reason+"）"))
+			ctxPrefix, ctxText := secondaryPromptOrSession(turnPrompt, sessionTitle)
 			return ntfyMessage{
 				Topic:    cfg.Topic,
 				Title:    hostLabel + " 执行出错",
-				Message:  joinNotifyBody(sessionTitle, detail),
+				Message:  formatNotifyBody(detail, ctxPrefix, ctxText),
 				Priority: 4,
 				Click:    click,
 			}, true
@@ -1114,22 +1252,21 @@ func buildNotifyMessage(st *notifyWorkerState, cfg NotifyConfig, opts NotifyOpti
 		if !cfg.Events.TurnComplete {
 			return ntfyMessage{}, false
 		}
-		if promptID != "" && st.seenRecent("turn:"+item.hostID+"\x00"+sid+"\x00"+promptID, 10*time.Minute, now) {
+		if promptID != "" {
+			if st.seenRecent("turn:"+item.hostID+"\x00"+sid+"\x00"+promptID, 10*time.Minute, now) {
+				return ntfyMessage{}, false
+			}
+			// Suppress a paired done/turn_completed missing promptId without
+			// dropping a distinct fast follow-up turn with a new promptId.
+			st.markRecent("turn-s:"+item.hostID+"\x00"+sid, 5*time.Second, now)
+		} else if st.seenRecent("turn-s:"+item.hostID+"\x00"+sid, 5*time.Second, now) {
 			return ntfyMessage{}, false
 		}
-		if st.seenRecent("turn-s:"+item.hostID+"\x00"+sid, 5*time.Second, now) {
-			return ntfyMessage{}, false
-		}
-		turnPrompt := cmp.Or(
-			st.getPromptByID(item.hostID, sid, promptID),
-			fetchedPrompt,
-			st.getLastPrompt(item.hostID, sid),
-		)
 		detail := truncateNotifyText(cmp.Or(turnPrompt, p.AgentResult, p.Update.AgentResult, "回合已完成"))
 		return ntfyMessage{
 			Topic:    cfg.Topic,
 			Title:    hostLabel + " 已完成",
-			Message:  joinNotifyBody(sessionTitle, detail),
+			Message:  formatNotifyBody(detail, "会话：", sessionTitle),
 			Priority: 3,
 			Click:    click,
 		}, true
@@ -1140,6 +1277,7 @@ func buildNotifyMessage(st *notifyWorkerState, cfg NotifyConfig, opts NotifyOpti
 		}
 		var p struct {
 			SessionID string `json:"sessionId"`
+			PromptID  string `json:"promptId"`
 			Message   string `json:"message"`
 		}
 		_ = json.Unmarshal(item.raw, &p)
@@ -1152,10 +1290,12 @@ func buildNotifyMessage(st *notifyWorkerState, cfg NotifyConfig, opts NotifyOpti
 		// Prevent a paired turn_completed/done(stopReason=error) right after
 		// from firing a duplicate alert for the same turn.
 		st.markRecent("err-s:"+item.hostID+"\x00"+sid, 5*time.Second, now)
+		turnPrompt := cmp.Or(st.getPromptByID(item.hostID, sid, p.PromptID), st.getLastPrompt(item.hostID, sid, p.PromptID))
+		ctxPrefix, ctxText := secondaryPromptOrSession(turnPrompt, sessionTitle)
 		return ntfyMessage{
 			Topic:    cfg.Topic,
-			Title:    hostLabel + " 发生错误",
-			Message:  joinNotifyBody(sessionTitle, msgText),
+			Title:    hostLabel + " 执行出错",
+			Message:  formatNotifyBody(msgText, ctxPrefix, ctxText),
 			Priority: 4,
 			Click:    click,
 		}, true
@@ -1197,12 +1337,35 @@ func buildNotifyMessage(st *notifyWorkerState, cfg NotifyConfig, opts NotifyOpti
 		return ntfyMessage{
 			Topic:    cfg.Topic,
 			Title:    title,
-			Message:  joinNotifyBody(sessionTitle, detail),
+			Message:  formatNotifyBody(detail, "会话：", sessionTitle),
 			Priority: prio,
 			Click:    click,
 		}, true
 	}
 	return ntfyMessage{}, false
+}
+
+func clientRequestTitleSuffix(kind string) string {
+	switch kind {
+	case "plan":
+		return "方案待确认"
+	case "diff_review":
+		return "改动待审查"
+	case "ask_user_question", "question", "questions", "select", "input", "editor":
+		return "需要回复"
+	default:
+		return "需要审批"
+	}
+}
+
+func secondaryPromptOrSession(turnPrompt, sessionTitle string) (prefix, text string) {
+	if strings.TrimSpace(turnPrompt) != "" {
+		return "当前：", turnPrompt
+	}
+	if strings.TrimSpace(sessionTitle) != "" {
+		return "会话：", sessionTitle
+	}
+	return "", ""
 }
 
 func buildSessionClickURL(publicURL, hostID, sessionID string) string {
@@ -1223,11 +1386,39 @@ func buildSessionClickURL(publicURL, hostID, sessionID string) string {
 	return base + "/?" + q.Encode()
 }
 
+func describeToolCall(tc map[string]any) string {
+	title, _ := tc["title"].(string)
+	title = strings.TrimSpace(title)
+	rawInput, _ := tc["rawInput"].(map[string]any)
+	var hint string
+	if rawInput != nil {
+		for _, k := range []string{"command", "cmd", "path", "file_path", "filePath", "url"} {
+			if v, _ := rawInput[k].(string); strings.TrimSpace(v) != "" {
+				hint = strings.TrimSpace(v)
+				break
+			}
+		}
+	}
+	switch {
+	case title != "" && hint != "":
+		if strings.Contains(title, hint) {
+			return truncateNotifyText(title)
+		}
+		return truncateNotifyText(title + ": " + hint)
+	case title != "":
+		return truncateNotifyText(title)
+	case hint != "":
+		return truncateNotifyText(hint)
+	default:
+		return ""
+	}
+}
+
 func describeClientRequest(kind string, params map[string]any) string {
 	if params != nil {
 		if tc, ok := params["toolCall"].(map[string]any); ok {
-			if t, _ := tc["title"].(string); strings.TrimSpace(t) != "" {
-				return truncateNotifyText(t)
+			if desc := describeToolCall(tc); desc != "" {
+				return desc
 			}
 		}
 		if qs, ok := params["questions"].([]any); ok && len(qs) > 0 {
@@ -1237,8 +1428,10 @@ func describeClientRequest(kind string, params map[string]any) string {
 				}
 			}
 		}
-		if msg, _ := params["message"].(string); strings.TrimSpace(msg) != "" {
-			return truncateNotifyText(msg)
+		for _, k := range []string{"title", "message", "prompt"} {
+			if msg, _ := params[k].(string); strings.TrimSpace(msg) != "" {
+				return truncateNotifyText(msg)
+			}
 		}
 		if opts, ok := params["options"].([]any); ok && len(opts) > 0 {
 			var names []string
@@ -1263,36 +1456,58 @@ func describeClientRequest(kind string, params map[string]any) string {
 			}
 		}
 	}
-	if kind == "ask_user_question" || kind == "question" {
+	switch kind {
+	case "plan":
+		return "请查看待确认的执行方案"
+	case "diff_review":
+		return "请审查待确认的代码改动"
+	case "ask_user_question", "question", "questions", "select", "input", "editor":
 		return "请查看待回复的问题"
+	default:
+		return "请查看待审批请求"
 	}
-	return "请查看待审批请求"
 }
 
-func joinNotifyBody(sessionTitle, detail string) string {
-	sessionTitle = truncateNotifyText(sessionTitle)
-	detail = truncateNotifyText(detail)
+func isRedundantContext(primary, ctx string) bool {
+	p := strings.TrimSuffix(primary, "…")
+	c := strings.TrimSuffix(ctx, "…")
+	if p == "" || c == "" {
+		return true
+	}
+	return p == c || strings.HasPrefix(p, c) || strings.HasPrefix(c, p)
+}
+
+// formatNotifyBody puts the actionable detail on line 1 (e.g. this turn's
+// prompt, approval command, error message, task title) and appends a concise
+// context line only when it adds non-redundant information.
+func formatNotifyBody(primary, contextPrefix, contextText string) string {
+	primary = truncateNotifyText(primary)
+	contextText = truncateNotifyRunes(contextText, maxNotifyContextLen)
 	switch {
-	case sessionTitle != "" && detail != "":
-		if sessionTitle == detail || strings.HasPrefix(detail, sessionTitle) {
-			return detail
+	case primary != "" && contextText != "":
+		if isRedundantContext(primary, contextText) {
+			return primary
 		}
-		if strings.HasPrefix(sessionTitle, detail) {
-			return sessionTitle
+		if contextPrefix != "" {
+			return primary + "\n" + contextPrefix + contextText
 		}
-		return sessionTitle + "\n" + detail
-	case sessionTitle != "":
-		return sessionTitle
+		return primary + "\n" + contextText
+	case primary != "":
+		return primary
 	default:
-		return detail
+		return contextText
 	}
 }
 
 func truncateNotifyText(s string) string {
+	return truncateNotifyRunes(s, maxNotifyBodyLen)
+}
+
+func truncateNotifyRunes(s string, maxLen int) string {
 	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
-	if utf8.RuneCountInString(s) <= maxNotifyBodyLen {
+	if maxLen <= 0 || utf8.RuneCountInString(s) <= maxLen {
 		return s
 	}
 	runes := []rune(s)
-	return string(runes[:maxNotifyBodyLen-1]) + "…"
+	return string(runes[:maxLen-1]) + "…"
 }

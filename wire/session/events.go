@@ -15,6 +15,9 @@ func turnEvent(kind, sessionID, promptID string) Event {
 
 func (p DoneEventPayload) Event() Event {
 	e := turnEvent("done", p.SessionID, p.PromptID)
+	if p.PromptText != "" {
+		e["promptText"] = p.PromptText
+	}
 	if p.StopReason != "" {
 		e["stopReason"] = p.StopReason
 	}
@@ -34,6 +37,9 @@ func (p CancelledEventPayload) Event() Event {
 
 func (p TurnCompletedEventPayload) Event() Event {
 	e := turnEvent("turn_completed", p.SessionID, p.PromptID)
+	if p.PromptText != "" {
+		e["promptText"] = p.PromptText
+	}
 	if p.Update != nil {
 		e["update"] = p.Update
 	}

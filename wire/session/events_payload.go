@@ -329,6 +329,7 @@ type BusyEventPayload struct {
 
 type DoneEventPayload struct {
 	PromptID   string `json:"promptId,omitempty"`
+	PromptText string `json:"promptText,omitempty"`
 	StopReason string `json:"stopReason,omitempty"`
 	Meta       any    `json:"meta,omitempty"`
 	SessionID  string `json:"sessionId,omitempty"`
@@ -342,6 +343,7 @@ type CancelledEventPayload struct {
 
 type TurnCompletedEventPayload struct {
 	PromptID         string         `json:"promptId,omitempty"`
+	PromptText       string         `json:"promptText,omitempty"`
 	SessionID        string         `json:"sessionId,omitempty"`
 	PredictionTurnID string         `json:"predictionTurnId,omitempty"`
 	MsgSeq           int64          `json:"msgSeq,omitempty"`

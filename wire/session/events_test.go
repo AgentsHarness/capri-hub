@@ -11,10 +11,10 @@ import (
 func TestPublishedEventPayloads(t *testing.T) {
 	meta := map[string]any{"promptId": "p"}
 	tool := map[string]any{"toolCallId": "t", "providerField": true}
-	done := DoneEventPayload{SessionID: "s", PromptID: "p", StopReason: "end_turn", Meta: meta}
+	done := DoneEventPayload{SessionID: "s", PromptID: "p", PromptText: "run tests", StopReason: "end_turn", Meta: meta}
 	cancel := CancelledEventPayload{SessionID: "s", PromptID: "p", CancelTrigger: "send_now"}
 	completed := TurnCompletedEventPayload{
-		SessionID: "s", PromptID: "p", PredictionTurnID: "prediction", MsgSeq: 4,
+		SessionID: "s", PromptID: "p", PromptText: "run tests", PredictionTurnID: "prediction", MsgSeq: 4,
 		Update: map[string]any{"prompt_id": "p"}, Meta: meta, StopReason: "error", AgentResult: "failed",
 		ElapsedMs: 12, TurnStartedAt: 11, EndMs: 23,
 	}

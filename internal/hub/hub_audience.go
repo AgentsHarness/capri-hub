@@ -367,6 +367,7 @@ func (h *Hub) SetSubscriberPresence(ch chan Event, active bool) bool {
 	for _, s := range *cur {
 		if s.ch == ch {
 			s.presenceDeclared.Store(true)
+			s.focused.Store(active)
 			if active {
 				s.lastActiveUnixNano.Store(time.Now().UnixNano())
 			} else {

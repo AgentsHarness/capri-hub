@@ -60,10 +60,11 @@ type feSubscriber struct {
 	// filter at all). The `subscribe` frame deliberately does not set it.
 	viewDeclared atomic.Bool
 
-	// presenceDeclared / lastActiveUnixNano track browser focus and recent user
-	// input for outbound notification suppression (lock-free, never touches
-	// h.mu or host audience). Zero lastActiveUnixNano means blurred/hidden.
+	// presenceDeclared / focused / lastActiveUnixNano track browser focus and
+	// recent user input for outbound notification suppression (lock-free, never
+	// touches h.mu or host audience). Zero lastActiveUnixNano means blurred/hidden.
 	presenceDeclared   atomic.Bool
+	focused            atomic.Bool
 	lastActiveUnixNano atomic.Int64
 
 	// role is "admin", "user" or "guest". userID is the users.json id for a
