@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +44,40 @@ func TestUserTokenStorePersistence(t *testing.T) {
 	}
 	if _, ok := h2.UserByToken(token2); !ok {
 		t.Fatal("new token does not resolve")
+	}
+}
+
+func TestUserTokenLengthBounds(t *testing.T) {
+	tests := []struct {
+		name    string
+		token   string
+		wantErr bool
+	}{
+		{name: "too short", token: "12345", wantErr: true},
+		{name: "minimum", token: "123456"},
+		{name: "maximum", token: strings.Repeat("a", 16)},
+		{name: "too long", token: strings.Repeat("a", 17), wantErr: true},
+		{name: "trimmed surrounding whitespace", token: " 123456 "},
+		{name: "inner whitespace", token: "123 456", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := NewWithDir("")
+			u, _, err := h.CreateUser("Alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = h.SetUserToken(u.ID, tt.token)
+			if tt.wantErr {
+				if !errors.Is(err, ErrUserTokenWeak) {
+					t.Fatalf("SetUserToken error = %v, want ErrUserTokenWeak", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("SetUserToken error = %v", err)
+			}
+		})
 	}
 }
 

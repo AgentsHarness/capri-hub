@@ -125,7 +125,7 @@ func TestUserLifecycleAndTokenSelfService(t *testing.T) {
 	}
 
 	// A user can replace their own token.
-	const newToken = "alice-chosen-token-123456"
+	const newToken = "abc12345"
 	status, out, raw = callJSON(t, srv, token, http.MethodPost, "/api/me/token", map[string]any{"token": newToken})
 	if status != 200 || out["token"] != newToken {
 		t.Fatalf("self change = %d %s", status, raw)

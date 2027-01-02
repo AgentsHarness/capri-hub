@@ -33,8 +33,8 @@ var (
 	ErrUserUnknown = errors.New("用户不存在")
 	// ErrUserLimit: 用户数量达到上限。
 	ErrUserLimit = errors.New("已达用户数量上限")
-	// ErrUserTokenWeak: 用户提供的 token 太短或包含空白。
-	ErrUserTokenWeak = errors.New("token 至少需要 16 个字符，且不能包含空白")
+	// ErrUserTokenWeak: 用户提供的 token 长度不合适或包含空白。
+	ErrUserTokenWeak = errors.New("token 需要 6 到 16 个字符，且不能包含空白")
 	// ErrUserTokenTaken: the token hash already belongs to another account.
 	ErrUserTokenTaken = errors.New("token 已被其他用户使用")
 )
@@ -149,12 +149,11 @@ func hashUserToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// normalizeUserToken validates a user-supplied token. Generated tokens are
-// longer; requiring 16 characters keeps hand-set tokens out of the
-// trivially guessable range while staying copy-paste friendly.
+// normalizeUserToken validates a user-supplied token. Hand-set tokens must
+// contain 6 to 16 characters and no whitespace.
 func normalizeUserToken(token string) (string, error) {
 	token = strings.TrimSpace(token)
-	if len(token) < 16 || len(token) > 256 {
+	if len(token) < 6 || len(token) > 16 {
 		return "", ErrUserTokenWeak
 	}
 	if strings.ContainsAny(token, " \t\r\n") {
