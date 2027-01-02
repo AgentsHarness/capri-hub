@@ -250,6 +250,7 @@ func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage, next *wire.Rec
 	}
 	info := hs.info
 	hostName := info.HostName
+	ownerID := hostOwnerOrDefault(hs.ownerID)
 	h.mu.Unlock()
 
 	idJSON, _ := json.Marshal(s.hostID)
@@ -317,6 +318,7 @@ func (h *Hub) ingestRawEvents(s *session, raws []json.RawMessage, next *wire.Rec
 	for _, i := range diagnostics {
 		s.logEventFailure(info, events[i], raws[i])
 	}
+	h.enqueueNotifyBatch(ownerID, s.hostID, hostName, events, raws)
 	return 0
 }
 

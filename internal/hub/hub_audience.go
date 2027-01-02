@@ -5,6 +5,7 @@ import (
 	"github.com/AgentsHarness/capri-hub/wire"
 	"sort"
 	"strings"
+	"time"
 )
 
 // ── audience (absolute viewer state, one frame) ───────────────────────
@@ -51,6 +52,14 @@ func (h *Hub) audienceLocked(hostID string) (wire.Audience, bool) {
 			}
 			sort.Strings(a.Sessions)
 		}
+	}
+	// Keep the host unpaused when its owner has outbound notifications enabled
+	// even with zero live browsers: Watchers=1 with All=false and empty
+	// Sessions lets the host trim heavy transcript bodies while continuing to
+	// upload control/terminal events (client_request, turn_completed, done,
+	// error, task_completed).
+	if a.Watchers == 0 && h.hasNotifyEnabledLocked(hs.ownerID) {
+		a.Watchers = 1
 	}
 	key := audienceKey(a)
 	changed := false
@@ -345,6 +354,28 @@ func (h *Hub) setSubscriberSession(ch chan Event, sessionID string, declared boo
 	}
 	h.notifyAudience()
 	return true
+}
+
+// SetSubscriberPresence records whether a live browser tab is currently
+// focused/visible and recently active (lock-free: never takes h.mu and never
+// pushes host audience updates).
+func (h *Hub) SetSubscriberPresence(ch chan Event, active bool) bool {
+	cur := h.subs.Load()
+	if cur == nil {
+		return false
+	}
+	for _, s := range *cur {
+		if s.ch == ch {
+			s.presenceDeclared.Store(true)
+			if active {
+				s.lastActiveUnixNano.Store(time.Now().UnixNano())
+			} else {
+				s.lastActiveUnixNano.Store(0)
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func hostsChanged() Event {

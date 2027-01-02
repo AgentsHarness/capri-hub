@@ -69,9 +69,16 @@ func main() {
 	corsOrigins := parseCORSOrigins(os.Getenv("CORS_ORIGINS"))
 
 	h := hub.New()
+	h.ConfigureNotifications(hub.NotifyOptions{
+		PublicURL:        os.Getenv("CAPRI_PUBLIC_URL"),
+		DefaultServerURL: os.Getenv("NTFY_DEFAULT_URL"),
+		DefaultPublicURL: os.Getenv("NTFY_PUBLIC_URL"),
+		DefaultToken:     os.Getenv("NTFY_DEFAULT_TOKEN"),
+	})
 	runCtx, runCancel := context.WithCancel(context.Background())
 	defer runCancel()
 	h.StartPairingCodeMaintainer(runCtx)
+	h.StartNotifier(runCtx)
 
 	code, exp := h.PairingCode()
 	log.Printf("[capri-hub] pairing code: %s (expires %s)", code, exp.Format("15:04:05"))
@@ -174,6 +181,9 @@ func buildHandler(h *hub.Hub, feToken string, tickets *feTicketStore, lim *pairL
 	mux.HandleFunc("GET /api/events", auth.requireMember(handleEvents(h)))
 	mux.HandleFunc("GET /api/prefs", auth.requireMember(handlePrefsGet(h)))
 	mux.HandleFunc("PUT /api/prefs", auth.requireMember(handlePrefsPut(h)))
+	mux.HandleFunc("GET /api/notifications", auth.requireMember(handleNotificationsGet(h)))
+	mux.HandleFunc("PUT /api/notifications", auth.requireMember(handleNotificationsPut(h)))
+	mux.HandleFunc("POST /api/notifications/test", auth.requireMember(handleNotificationsTest(h)))
 	// User accounts: admin creates users and can reset/delete them. The
 	// plaintext token is returned once, on create/reset; listing never
 	// contains it.

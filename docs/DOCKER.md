@@ -303,6 +303,34 @@ curl -H "Authorization: Bearer $FE_TOKEN" http://127.0.0.1:8787/api/hosts | jq
 | `QUIC_CERT` / `QUIC_KEY` | — | 真证书路径（容器内）。 |
 | `CORS_ORIGINS` | `*` | 生产写成前端真实源。 |
 | `TZ` | `UTC` | 影响日志时间戳和配对码有效期的显示。 |
+| `CAPRI_PUBLIC_URL` | — | 对外 FE 地址（如 `https://capri.example.com`），用于通知点击直跳会话。 |
+| `NTFY_DEFAULT_URL` | `https://ntfy.sh` | 默认 ntfy 推送地址（同机自建可填 `http://ntfy:80` 或 `http://127.0.0.1:8090`）。 |
+| `NTFY_PUBLIC_URL` | — | `NTFY_DEFAULT_URL` 为内网地址时，填对外展示的订阅地址（如 `https://ntfy.example.com`）。 |
+| `NTFY_DEFAULT_TOKEN` | — | 默认 ntfy 服务器的发布 Bearer Token（可选）。 |
+
+## 自建 ntfy 推送（可选）
+
+每个登录账号可在网页「设置 → 推送通知」中配置自己的 ntfy Topic（按账号持久化在 `data/notify.json`）。若不想依赖公共 `ntfy.sh`，可在同机加一个 `ntfy` 服务并配独立子域名（ntfy 不支持子路径挂载）：
+
+```yaml
+services:
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    command: serve
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:80"
+    environment:
+      NTFY_BASE_URL: https://ntfy.example.com
+      NTFY_BEHIND_PROXY: "true"
+      # 需要支持 iOS 官方 ntfy App 推送时取消注释：
+      # NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
+    volumes:
+      - ./ntfy-cache:/var/cache/ntfy
+      - ./ntfy-etc:/etc/ntfy
+```
+
+反代将 `https://ntfy.example.com` 转发到 `http://127.0.0.1:8090`（开启 WebSocket 升级并关闭 `proxy_buffering`），再在 Hub `.env` 中配置 `NTFY_DEFAULT_URL=http://127.0.0.1:8090` 与 `NTFY_PUBLIC_URL=https://ntfy.example.com` 即可。
 
 `HUB_DATA_DIR` 是为容器部署新增的：容器没有有意义的 home 目录，而
 `~/.capri-hub` 会把状态写进可写层，`up --force-recreate` 一次就全丢。

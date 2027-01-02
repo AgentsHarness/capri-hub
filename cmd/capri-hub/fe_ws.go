@@ -313,8 +313,15 @@ func handleFeWS(h *hub.Hub, auth feAuth) http.HandlerFunc {
 					Type    string `json:"type"`
 					Host    string `json:"host"`
 					Session string `json:"session"`
+					Active  bool   `json:"active"`
 				}
 				if json.Unmarshal(data, &ctl) != nil {
+					continue
+				}
+				if ctl.Type == "presence" {
+					if !ident.isGuest() {
+						h.SetSubscriberPresence(ch, ctl.Active)
+					}
 					continue
 				}
 				if ctl.Type == "viewing" {

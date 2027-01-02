@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -480,6 +481,18 @@ type Hub struct {
 	userPrefsFile      string
 	userPrefs          map[string]userPrefsState
 	userPrefsPersistMu sync.Mutex
+	// notifyFile holds per-owner outbound push configs (notify.json, 0600).
+	// Stored separately from prefs so ntfy tokens never leave the hub over
+	// /ws/fe broadcasts. Lock order: notifyPersistMu → h.mu.
+	notifyFile          string
+	notifyConfigs       map[string]NotifyConfig
+	notifyEnabledCount  atomic.Int32
+	notifyPersistMu     sync.Mutex
+	notifyOpts          NotifyOptions
+	notifyCh            chan notifyWorkItem
+	notifyOnce          sync.Once
+	safeNotifyClient    *http.Client
+	defaultNotifyClient *http.Client
 	// guestsFile holds the guest-token table (guests.json, sibling of
 	// hub.json, 0600). guests is the in-memory copy; every write persists
 	// it atomically. guestPersistedAt throttles lastUsedAt rewrites.
@@ -570,6 +583,10 @@ func NewWithDir(dir string) *Hub {
 		relayTombstones:     make(map[string]map[string]relayTombstone),
 		prefs:               BrowserPrefs{PinnedWorkspaces: []string{}, PinnedSessions: []string{}, Todos: map[string]string{}},
 		userPrefs:           make(map[string]userPrefsState),
+		notifyConfigs:       make(map[string]NotifyConfig),
+		notifyCh:            make(chan notifyWorkItem, notifyQueueCap),
+		safeNotifyClient:    newSafeUserHTTPClient(),
+		defaultNotifyClient: newDefaultNotifyHTTPClient(),
 		startedAt:           time.Now(),
 		hubBoot:             boot,
 	}
@@ -585,6 +602,8 @@ func NewWithDir(dir string) *Hub {
 		h.loadGuests()
 		h.usersFile = filepath.Join(dir, "users.json")
 		h.loadUsers()
+		h.notifyFile = filepath.Join(dir, "notify.json")
+		h.loadNotifyConfigs()
 	}
 	h.rotateCode()
 	return h

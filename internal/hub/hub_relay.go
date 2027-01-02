@@ -71,6 +71,9 @@ func (h *Hub) DispatchOpts(ctx context.Context, hostID, method, path string, bod
 		duration := time.Since(start)
 		h.relayStats.end(duration, err)
 		trace.end(h.hubBoot, reqID, body, resp, err, duration)
+		if err == nil && method == http.MethodPost && logPath == capri.PromptPath && resp.Status >= 200 && resp.Status < 400 {
+			h.noteRelayedPrompt(hostID, body)
+		}
 	}()
 
 	// A scope without a key would key the host's store by the empty string,

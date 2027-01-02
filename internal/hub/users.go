@@ -367,6 +367,11 @@ func (h *Hub) DeleteUser(id string) error {
 	}
 	h.users = append(h.users[:idx], h.users[idx+1:]...)
 	delete(h.userPrefs, id)
+	_, hadNotify := h.notifyConfigs[id]
+	if hadNotify {
+		delete(h.notifyConfigs, id)
+		h.recountNotifyEnabledLocked()
+	}
 	if code := h.userPairCodeByOwner[id]; code != "" {
 		delete(h.userPairCodes, code)
 		delete(h.userPairCodeByOwner, id)
@@ -374,6 +379,9 @@ func (h *Hub) DeleteUser(id string) error {
 	h.mu.Unlock()
 	h.persistUsersNow()
 	h.persistUserPrefsNow()
+	if hadNotify {
+		h.persistNotifyNow()
+	}
 	h.DropUserSubscribers(id)
 	return nil
 }
